@@ -7,10 +7,12 @@
 """Completion widget class."""
 
 # Standard library imports
+from __future__ import annotations
 import html
 import sys
 
 # Third psrty imports
+from lsprotocol import types as lsp
 from qtpy.QtCore import QPoint, Qt, Signal, Slot
 from qtpy.QtGui import QFontMetrics, QFocusEvent
 from qtpy.QtWidgets import QListWidget, QListWidgetItem, QToolTip
@@ -18,8 +20,6 @@ from qtpy.QtWidgets import QListWidget, QListWidgetItem, QToolTip
 # Local imports
 from spyder.api.config.mixins import SpyderConfigurationAccessor
 from spyder.utils.icon_manager import ima
-from spyder.plugins.completion.api import CompletionItemKind
-from spyder.py3compat import to_text_string
 from spyder.utils.qthelpers import keyevent_to_keysequence_str
 from spyder.widgets.helperwidgets import HTMLDelegate
 
@@ -29,28 +29,28 @@ COMPLETION_ITEM_WIDTH = 250
 COMPLETION_DELTA_FOR_SCROLLBAR = 7 if sys.platform.startswith("linux") else 0
 
 
-class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
+class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
     """Completion list widget."""
 
     ITEM_TYPE_MAP = {
-        CompletionItemKind.TEXT: 'text',
-        CompletionItemKind.METHOD: 'method',
-        CompletionItemKind.FUNCTION: 'function',
-        CompletionItemKind.CONSTRUCTOR: 'constructor',
-        CompletionItemKind.FIELD: 'field',
-        CompletionItemKind.VARIABLE: 'variable',
-        CompletionItemKind.CLASS: 'class',
-        CompletionItemKind.INTERFACE: 'interface',
-        CompletionItemKind.MODULE: 'module',
-        CompletionItemKind.PROPERTY: 'property',
-        CompletionItemKind.UNIT: 'unit',
-        CompletionItemKind.VALUE: 'value',
-        CompletionItemKind.ENUM: 'enum',
-        CompletionItemKind.KEYWORD: 'keyword',
-        CompletionItemKind.SNIPPET: 'snippet',
-        CompletionItemKind.COLOR: 'color',
-        CompletionItemKind.FILE: 'file',
-        CompletionItemKind.REFERENCE: 'reference',
+        lsp.CompletionItemKind.Text: 'text',
+        lsp.CompletionItemKind.Method: 'method',
+        lsp.CompletionItemKind.Function: 'function',
+        lsp.CompletionItemKind.Constructor: 'constructor',
+        lsp.CompletionItemKind.Field: 'field',
+        lsp.CompletionItemKind.Variable: 'variable',
+        lsp.CompletionItemKind.Class: 'class',
+        lsp.CompletionItemKind.Interface: 'interface',
+        lsp.CompletionItemKind.Module: 'module',
+        lsp.CompletionItemKind.Property: 'property',
+        lsp.CompletionItemKind.Unit: 'unit',
+        lsp.CompletionItemKind.Value: 'value',
+        lsp.CompletionItemKind.Enum: 'enum',
+        lsp.CompletionItemKind.Keyword: 'keyword',
+        lsp.CompletionItemKind.Snippet: 'snippet',
+        lsp.CompletionItemKind.Color: 'color',
+        lsp.CompletionItemKind.File: 'file',
+        lsp.CompletionItemKind.Reference: 'reference',
     }
 
     ICON_MAP = {}
@@ -64,7 +64,7 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
     sig_completion_hint = Signal(str, str, QPoint)
 
     def __init__(self, parent, ancestor):
-        super(CompletionWidget, self).__init__(ancestor)
+        super().__init__(ancestor)
         self.textedit = parent
         self._language = None
         self.setWindowFlags(Qt.SubWindow | Qt.FramelessWindowHint)
@@ -72,12 +72,13 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
         self.itemActivated.connect(self.item_selected)
         self.currentRowChanged.connect(self.row_changed)
         self.is_internal_console = False
-        self.completion_list = None
+        self.completion_list: list[lsp.CompletionItem] = []
         self.completion_position = None
         self.automatic = False
         self.current_selected_item_label = None
         self.current_selected_item_point = None
         self.display_index = []
+        self._item_points = {}
 
         # Setup item rendering
         self.setItemDelegate(HTMLDelegate(self, margin=3))
@@ -123,7 +124,7 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
 
         # Completions are handled differently for the Internal
         # console.
-        if not isinstance(completion_list[0], dict):
+        if not isinstance(completion_list[0], lsp.CompletionItem):
             self.is_internal_console = True
         self.completion_list = completion_list
 
@@ -134,8 +135,26 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
         if not self.completion_list:
             return
 
-        # If only one, must be chosen if not automatic
         single_match = self.count() == 1
+
+        # If the only displayed item after client-side filtering exactly
+        # matches the current word, there's nothing to complete — hide.
+        if (
+            single_match
+            and self.automatic
+            and self.display_index
+        ):
+            completion = self.completion_list[self.display_index[0]]
+            if isinstance(completion, lsp.CompletionItem):
+                check_text = completion.filter_text or completion.label
+                current_word = self.textedit.get_current_word(completion=True)
+                if check_text == current_word and not (
+                    completion.text_edit and completion.text_edit.new_text
+                ):
+                    self.hide()
+                    return
+
+        # If only one, must be chosen if not automatic
         if single_match and not self.automatic:
             self.item_selected(self.item(0))
             # signal used for testing
@@ -160,9 +179,11 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
             tooltip_point = self.rect().topRight()
             tooltip_point = self.mapToGlobal(tooltip_point)
 
+            # Store tooltip points separately (can't mutate lsp.CompletionItem)
+            self._item_points = {}
             if self.completion_list is not None:
                 for completion in self.completion_list:
-                    completion['point'] = tooltip_point
+                    self._item_points[completion.label] = tooltip_point
 
         # Show hint for first completion element
         self.setCurrentRow(0)
@@ -209,9 +230,11 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
 
         for i, completion in enumerate(self.completion_list):
             if not self.is_internal_console:
-                if not new and 'textEdit' in completion:
+                if not new and completion.text_edit is not None:
                     continue
-                completion_label = completion['filterText']
+                completion_label = (
+                    completion.filter_text or completion.label
+                )
             else:
                 completion_label = completion[0]
 
@@ -242,14 +265,15 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
 
     def set_item_display(self, item_widget, item_info, height, width):
         """Set item text & icons using the info available."""
-        item_type = self.ITEM_TYPE_MAP.get(item_info['kind'], 'no_match')
-        item_label = item_info['label']
+        item_type = self.ITEM_TYPE_MAP.get(item_info.kind, 'no_match')
+        item_label = item_info.label
         icon_provider = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0l"
                          "EQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
         img_height = height - 2
         img_width = img_height * 0.8
 
-        icon_provider, icon_scale = item_info.get('icon', (None, 1))
+        data = item_info.data or {}
+        icon_provider, icon_scale = data.get('icon', (None, 1))
         if icon_provider is not None:
             icon_height = img_height
             icon_width = icon_scale * icon_height
@@ -277,8 +301,8 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
                                      height=COMPLETION_ITEM_HEIGHT,
                                      width=COMPLETION_ITEM_WIDTH):
         """Get HTML representation of and item."""
-        height = to_text_string(height)
-        width = to_text_string(width)
+        height = str(height)
+        width = str(width)
 
         # Unfortunately, both old- and new-style Python string formatting
         # have poor performance due to being implemented as functions that
@@ -299,8 +323,8 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
             '</td>',
         ]
         if icon_provider is not None:
-            img_height = to_text_string(img_height)
-            img_width = to_text_string(img_width)
+            img_height = str(img_height)
+            img_width = str(img_width)
 
             parts.extend([
                 '<td valign="top" align="right" float="right" width="',
@@ -318,7 +342,8 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
     def hide(self, focus_to_parent=True):
         """Override Qt method."""
         self.completion_position = None
-        self.completion_list = None
+        self.completion_list = []
+        self._item_points = {}
         self.clear()
 
         # Used to control when to give focus to its parent.
@@ -356,6 +381,13 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
             # Check that what was selected can be selected,
             # otherwise timing issues
             item = self.currentItem()
+            if not self.get_conf(
+                'use_enter_for_completions', section='language_services'
+            ) and not key == Qt.Key_Tab:
+                self.hide()
+                self.textedit.keyPressEvent(event)
+                return
+
             if item is None:
                 item = self.item(0)
 
@@ -401,7 +433,7 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
                 # Ask to save file if the user pressed the sequence for that.
                 # Fixes spyder-ide/spyder#14806
                 save_shortcut = self.get_conf(
-                    'editor/save file', section='shortcuts')
+                    'main/save file', section='shortcuts')
                 if key_sequence == save_shortcut:
                     self.textedit.sig_save_requested.emit()
 
@@ -429,8 +461,8 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
             item = self.currentItem()
         current_word = self.textedit.get_current_word(completion=True)
         completion = item.data(Qt.UserRole)
-        if isinstance(completion, dict):
-            filter_text = completion['filterText']
+        if isinstance(completion, lsp.CompletionItem):
+            filter_text = completion.filter_text or completion.label
         else:
             filter_text = completion
         return self.check_can_complete(filter_text, current_word)
@@ -443,8 +475,7 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
         if not current_word:
             return True
 
-        return to_text_string(filter_text).lower().startswith(
-                to_text_string(current_word).lower())
+        return str(filter_text).lower().startswith(str(current_word).lower())
 
     def is_position_correct(self):
         """Check if the position is correct."""
@@ -469,7 +500,7 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
                 return False
 
         completion_text, text_position = completion_text
-        completion_text = to_text_string(completion_text)
+        completion_text = str(completion_text)
 
         # The position of text must compatible with completion_position
         if not text_position <= self.completion_position <= (
@@ -523,18 +554,19 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
         self.hide()
 
     def _get_insert_text(self, item):
-        if 'textEdit' in item:
-            insert_text = item['textEdit']['newText']
-        else:
-            insert_text = item['insertText']
+        if item.text_edit is not None:
+            return item.text_edit.new_text
 
-            # Split by starting $ or language specific chars
-            chars = ['$']
-            if self._language == 'python':
-                chars.append('(')
+        insert_text = item.insert_text or item.label
 
-            for ch in chars:
-                insert_text = insert_text.split(ch)[0]
+        # Split by starting $ or language specific chars
+        chars = ['$']
+        if self._language == 'python':
+            chars.append('(')
+
+        for ch in chars:
+            insert_text = insert_text.split(ch)[0]
+
         return insert_text
 
     def request_completion_hint(self, row=None):
@@ -546,38 +578,45 @@ class CompletionWidget(QListWidget, SpyderConfigurationAccessor):
             return
         if row is None:
             row = self.currentRow()
-        if row < 0 or len(self.completion_list) <= row:
+        if row < 0 or row >= len(self.display_index):
             return
 
-        item = self.completion_list[row]
-        if 'point' not in item:
+        item = self.completion_list[self.display_index[row]]
+        if not isinstance(item, lsp.CompletionItem):
             return
 
-        self.current_selected_item_label = item['label']
-        self.current_selected_item_point = item['point']
+        label = item.label
+        if label not in self._item_points:
+            return
+
+        self.current_selected_item_label = label
+        self.current_selected_item_point = self._item_points[label]
 
         # Ask LSP for completion hint
         if hasattr(self.textedit, 'resolve_completion_item'):
-            if item.get('resolve', False):
-                to_resolve = item.copy()
-                to_resolve.pop('point')
-                to_resolve.pop('resolve')
-                self.textedit.resolve_completion_item(to_resolve)
+            if (item.data or {}).get('resolve', False):
+                self.textedit.resolve_completion_item(item)
             else:
                 self.textedit.hide_tooltip()
 
     def augment_completion_info(self, item):
         """Augment completion info with hints that come from the server."""
-        if self.current_selected_item_label == item['label']:
-            insert_text = self._get_insert_text(item)
+        if self.current_selected_item_label != item.label:
+            return
 
-            if isinstance(item['documentation'], dict):
-                item['documentation'] = item['documentation']['value']
+        insert_text = self._get_insert_text(item)
 
-            self.sig_completion_hint.emit(
-                insert_text,
-                item['documentation'],
-                self.current_selected_item_point)
+        doc = item.documentation
+        if isinstance(doc, lsp.MarkupContent):
+            doc = doc.value
+        elif doc is None:
+            doc = ''
+
+        self.sig_completion_hint.emit(
+            insert_text,
+            doc,
+            self.current_selected_item_point
+        )
 
     @Slot(int)
     def row_changed(self, row):

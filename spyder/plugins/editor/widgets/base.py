@@ -16,8 +16,9 @@ import os
 import sys
 
 # Third party imports
+from lsprotocol import types as lsp
 from qtpy.compat import to_qvariant
-from qtpy.QtCore import QEvent, QPoint, Qt, Signal, Slot
+from qtpy.QtCore import QEvent, QMimeData, QPoint, Qt, Signal, Slot
 from qtpy.QtGui import (QClipboard, QColor, QMouseEvent, QTextFormat,
                         QTextOption, QTextCursor)
 from qtpy.QtWidgets import QApplication, QMainWindow, QPlainTextEdit, QToolTip
@@ -27,20 +28,22 @@ from spyder.api.fonts import SpyderFontsMixin, SpyderFontType
 from spyder.api.widgets.mixins import SpyderWidgetMixin
 from spyder.plugins.editor.api.decoration import TextDecoration, DRAW_ORDERS
 from spyder.plugins.editor.utils.decoration import TextDecorationsManager
+from spyder.plugins.editor.utils.rich_text import (
+    selection_to_html,
+    selection_to_rtf,
+)
 from spyder.plugins.editor.widgets.completion import CompletionWidget
-from spyder.plugins.completion.api import CompletionItemKind
 from spyder.plugins.outlineexplorer.api import is_cell_header, document_cells
-from spyder.py3compat import to_text_string
 from spyder.utils.palette import SpyderPalette
 from spyder.widgets.calltip import CallTipWidget, ToolTipWidget
 from spyder.widgets.mixins import BaseEditMixin
 
 
 class TextEditBaseWidget(
-    QPlainTextEdit,
     BaseEditMixin,
     SpyderFontsMixin,
-    SpyderWidgetMixin
+    SpyderWidgetMixin,
+    QPlainTextEdit,
 ):
     """Text edit base widget"""
     BRACE_MATCHING_SCOPE = ('sof', 'eof')
@@ -438,7 +441,7 @@ class TextEditBaseWidget(
             return
         cursor.movePosition(QTextCursor.PreviousCharacter,
                             QTextCursor.KeepAnchor)
-        text = to_text_string(cursor.selectedText())
+        text = str(cursor.selectedText())
         if text in (')', ']', '}'):
             forward = False
         elif text in ('(', '[', '{'):
@@ -478,11 +481,25 @@ class TextEditBaseWidget(
         Reimplement Qt method
         Copy text to clipboard with correct EOL chars
         """
+        data = QMimeData()
+        bg_color = ""
+        if hasattr(self, "highlighter"):
+            if self.highlighter is not None:
+                bg_color = self.highlighter.background_color
+
         if self.get_selected_text():
-            QApplication.clipboard().setText(self.get_selected_text())
+            html = selection_to_html(self.textCursor(), bg_color)
+            if html:
+                data.setHtml(html)
+            data.setText(self.get_selected_text())
+            QApplication.clipboard().setMimeData(data)
         else:
             cursor = self.select_current_line_and_sep(set_cursor=False)
-            QApplication.clipboard().setText(self.get_selected_text(cursor))
+            html = selection_to_html(cursor, bg_color)
+            if html:
+                data.setHtml(html)
+            data.setText(self.get_selected_text(cursor))
+            QApplication.clipboard().setMimeData(data)
 
     def toPlainText(self):
         """
@@ -498,7 +515,7 @@ class TextEditBaseWidget(
             text = self.get_text('sof', 'eof')
             return text.replace('\u2028', '\n').replace('\u2029', '\n')\
                        .replace('\u0085', '\n')
-        return super(TextEditBaseWidget, self).toPlainText()
+        return super().toPlainText()
 
     def keyPressEvent(self, event):
         key = event.key()
@@ -509,7 +526,7 @@ class TextEditBaseWidget(
         if (ctrl or meta) and key == Qt.Key_C:
             self.copy()
         else:
-            super(TextEditBaseWidget, self).keyPressEvent(event)
+            super().keyPressEvent(event)
 
     # ------Text: get, set, ...
     def get_cell_list(self):
@@ -728,7 +745,7 @@ class TextEditBaseWidget(
         if self._restore_selection_pos is not None:
             self.__restore_selection(*self._restore_selection_pos)
             self._restore_selection_pos = None
-        super(TextEditBaseWidget, self).paintEvent(e)
+        super().paintEvent(e)
 
     def __save_selection(self):
         """Save current cursor selection and return position bounds"""
@@ -749,13 +766,13 @@ class TextEditBaseWidget(
         cur_pos = cursor.position()
         start_pos, end_pos = self.__save_selection()
         end_pos_orig = end_pos
-        if to_text_string(cursor.selectedText()):
+        if str(cursor.selectedText()):
             cursor.setPosition(end_pos)
             # Check if end_pos is at the start of a block: if so, starting
             # changes from the previous block
             cursor.movePosition(QTextCursor.StartOfBlock,
                                 QTextCursor.KeepAnchor)
-            if not to_text_string(cursor.selectedText()):
+            if not str(cursor.selectedText()):
                 cursor.movePosition(QTextCursor.PreviousBlock)
                 end_pos = cursor.position()
 
@@ -849,12 +866,12 @@ class TextEditBaseWidget(
             return
 
         # ------ Move text
-        sel_text = to_text_string(cursor.selectedText())
+        sel_text = str(cursor.selectedText())
         cursor.removeSelectedText()
 
         if after_current_line:
             # Shift selection down
-            text = to_text_string(cursor.block().text())
+            text = str(cursor.block().text())
             sel_text = os.linesep + sel_text[0:-1]  # Move linesep at the start
             cursor.movePosition(QTextCursor.EndOfBlock)
             start_pos += len(text)+1
@@ -871,7 +888,7 @@ class TextEditBaseWidget(
                 end_pos += 1
             else:
                 cursor.movePosition(QTextCursor.PreviousBlock)
-            text = to_text_string(cursor.block().text())
+            text = str(cursor.block().text())
             start_pos -= len(text)+1
             end_pos -= len(text)+1
 
@@ -948,25 +965,30 @@ class TextEditBaseWidget(
         has_selected_text = self.has_selected_text()
         selection_start, selection_end = self.get_selection_start_end()
 
-        if isinstance(completion, dict) and 'textEdit' in completion:
-            completion_range = completion['textEdit']['range']
-            start = completion_range['start']
-            end = completion_range['end']
-            if isinstance(completion_range['start'], dict):
-                start_line, start_col = start['line'], start['character']
-                start = self.get_position_line_number(start_line, start_col)
-            if isinstance(completion_range['start'], dict):
-                end_line, end_col = end['line'], end['character']
-                end = self.get_position_line_number(end_line, end_col)
+        if (
+            isinstance(completion, lsp.CompletionItem)
+            and completion.text_edit is not None
+        ):
+            te = completion.text_edit
+            r = (
+                te.insert
+                if isinstance(te, lsp.InsertReplaceEdit)
+                else te.range
+            )
+            start = self.get_position_line_number(
+                r.start.line, r.start.character
+            )
+            end = self.get_position_line_number(r.end.line, r.end.character)
             cursor.setPosition(start)
             cursor.setPosition(end, QTextCursor.KeepAnchor)
-            text = str(completion['textEdit']['newText'])
+            text = str(te.new_text)
         else:
-            text = completion
             kind = None
-            if isinstance(completion, dict):
-                text = completion['insertText']
-                kind = completion['kind']
+            if isinstance(completion, lsp.CompletionItem):
+                text = completion.insert_text or completion.label
+                kind = completion.kind
+            else:
+                text = completion
             text = str(text)
 
             # Get word to the left of the cursor.
@@ -984,13 +1006,13 @@ class TextEditBaseWidget(
                         is_auto_completion_character = True
                 else:
                     if (
-                        kind != CompletionItemKind.FILE and
+                        kind != lsp.CompletionItemKind.File and
                         current_text in self.auto_completion_characters
                     ):
                         is_auto_completion_character = True
 
                 # Adjustments for file completions
-                if kind == CompletionItemKind.FILE:
+                if kind == lsp.CompletionItemKind.File:
                     special_chars = ['"', "'", '/', '\\']
 
                     if any(
@@ -1174,7 +1196,10 @@ class TextEditBaseWidget(
     def wheelEvent(self, event):
         """Reimplemented to emit zoom in/out signals when Ctrl is pressed"""
         # This feature is disabled on MacOS, see spyder-ide/spyder#1510.
-        if sys.platform != 'darwin':
+        if (
+            sys.platform != 'darwin'
+            and not self.get_conf('disable_zoom_mouse', section='main')
+        ):
             if event.modifiers() & Qt.ControlModifier:
                 if hasattr(event, 'angleDelta'):
                     if event.angleDelta().y() < 0:

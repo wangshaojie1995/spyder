@@ -4,9 +4,9 @@
 ; git-subrepo command. See https://github.com/git-commands/git-subrepo#readme
 ;
 [subrepo]
-	remote = https://github.com/jupyter/qtconsole.git
+	remote = https://github.com/spyder-ide/qtconsole.git
 	branch = main
-	commit = d527a84b8e7ada16dba847508dafccd1eda542ff
-	parent = 3274e793422497da39940e8ac4dad3ef793acafe
+	commit = 0fd9cae9bebf2ee4c88390b007edbd4e0c0994b5
+	parent = 62663dbfa7843e07ff492c5d99a3e123a91da430
 	method = merge
-	cmdver = 0.4.3
+	cmdver = 0.4.9

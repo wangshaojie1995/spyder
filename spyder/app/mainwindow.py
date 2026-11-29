@@ -20,9 +20,9 @@ Licensed under the terms of the MIT License
 # Stdlib imports
 # =============================================================================
 from collections import OrderedDict
-import configparser as cp
 from enum import Enum
 import errno
+import functools
 import gc
 import logging
 import os
@@ -32,7 +32,6 @@ import signal
 import socket
 import sys
 import threading
-import traceback
 
 #==============================================================================
 # Check requirements before proceeding
@@ -45,7 +44,7 @@ requirements.check_qt()
 #==============================================================================
 from qtpy.QtCore import (QCoreApplication, Qt, QTimer, Signal, Slot,
                          qInstallMessageHandler)
-from qtpy.QtGui import QColor, QKeySequence
+from qtpy.QtGui import QColor, QKeySequence, QMoveEvent, QResizeEvent
 from qtpy.QtWidgets import (
     QApplication, QMainWindow, QMessageBox, QShortcut, QTabBar)
 
@@ -56,8 +55,9 @@ from qtpy import QtSvg  # analysis:ignore
 try:
     from qtpy.QtWebEngineWidgets import WEBENGINE
 except ImportError:
-    WEBENGINE = False
+    WEBENGINE = None
 
+from qtawesome import get_fonts_info
 from qtawesome.iconic_font import FontError
 
 #==============================================================================
@@ -67,34 +67,34 @@ from qtawesome.iconic_font import FontError
 # from clicking the Spyder icon to showing the splash screen).
 #==============================================================================
 from spyder import __version__
-from spyder.app.find_plugins import (
-    find_external_plugins, find_internal_plugins)
 from spyder.app.utils import (
     create_application, create_splash_screen, create_window, ORIGINAL_SYS_EXIT,
     delete_debug_log_files, qt_message_handler, set_links_color, setup_logging,
     set_opengl_implementation)
 from spyder.api.plugin_registration.registry import PLUGIN_REGISTRY
 from spyder.api.shortcuts import SpyderShortcutsMixin
+from spyder.api.translations import _
 from spyder.api.widgets.mixins import SpyderMainWindowMixin
-from spyder.config.base import (_, DEV, get_conf_path, get_debug_level,
-                                get_home_dir, is_conda_based_app,
-                                running_under_pytest, STDERR)
-from spyder.config.gui import is_dark_font_color
+from spyder.config.base import (
+    DEV,
+    get_conf_path,
+    get_debug_level,
+    get_home_dir,
+    is_conda_based_app,
+    running_under_pytest,
+)
 from spyder.config.main import OPEN_FILES_PORT
 from spyder.config.manager import CONF
-from spyder.config.utils import IMPORT_EXT
-from spyder.py3compat import to_text_string
 from spyder.utils import encoding, programs
 from spyder.utils.icon_manager import ima
 from spyder.utils.misc import select_port, getcwd_or_home
 from spyder.utils.palette import SpyderPalette
-from spyder.utils.qthelpers import file_uri, qapplication, start_file
+from spyder.utils.qthelpers import qapplication
 from spyder.utils.stylesheet import APP_STYLESHEET
 
 # Spyder API Imports
 from spyder.api.exceptions import SpyderAPIError
-from spyder.api.plugins import Plugins, SpyderDockablePlugin, SpyderPluginV2
-from spyder.api.plugins._old_api import SpyderPlugin, SpyderPluginWidget
+from spyder.api.plugins import Plugins, SpyderDockablePlugin
 
 #==============================================================================
 # Windows only local imports
@@ -121,7 +121,7 @@ qInstallMessageHandler(qt_message_handler)
 #==============================================================================
 # Main Window
 #==============================================================================
-class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
+class MainWindow(SpyderMainWindowMixin, SpyderShortcutsMixin, QMainWindow):
     """Spyder main window"""
     CONF_SECTION = 'main'
 
@@ -136,8 +136,8 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
     restore_scrollbar_position = Signal()
     sig_setup_finished = Signal()
     sig_open_external_file = Signal(str)
-    sig_resized = Signal("QResizeEvent")
-    sig_moved = Signal("QMoveEvent")
+    sig_resized = Signal(QResizeEvent)
+    sig_moved = Signal(QMoveEvent)
     sig_layout_setup_ready = Signal(object)  # Related to default layouts
 
     sig_window_state_changed = Signal(object)
@@ -149,6 +149,17 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
     ----------
     window_state: Qt.WindowStates
         The window state.
+    """
+
+    sig_focused_plugin_changed = Signal(object)
+    """
+    This signal is emitted when another plugin received keyboard focus.
+
+    Parameters
+    ----------
+    plugin: Optional[SpyderDockablePlugin]
+        The plugin that currently has keyboard focus, or None if no dockable
+        plugin has focus.
     """
 
     def __init__(self, splash=None, options=None):
@@ -172,6 +183,9 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
 
         # Save command line options for plugins to access them
         self._cli_options = options
+
+        # To tell if WebEngine is available
+        self.is_webengine_available = True if WEBENGINE else False
 
         logger.info("Start of MainWindow constructor")
 
@@ -224,17 +238,6 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         # Preferences
         self.prefs_dialog_instance = None
 
-        # Actions
-        self.undo_action = None
-        self.redo_action = None
-        self.copy_action = None
-        self.cut_action = None
-        self.paste_action = None
-        self.selectall_action = None
-
-        # TODO: Is this being used somewhere?
-        self.menus = []
-
         if running_under_pytest():
             # Show errors in internal console when testing.
             self.set_conf('show_internal_errors', False)
@@ -275,6 +278,7 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
 
         # To keep track of the last focused widget
         self.last_focused_widget = None
+        self.last_focused_plugin = None
         self.previous_focused_widget = None
 
         # Server to open external files on a single instance
@@ -331,7 +335,7 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         dockable_plugins = []
         for plugin_name in PLUGIN_REGISTRY:
             plugin = PLUGIN_REGISTRY.get_plugin(plugin_name)
-            if isinstance(plugin, (SpyderDockablePlugin, SpyderPluginWidget)):
+            if isinstance(plugin, SpyderDockablePlugin):
                 dockable_plugins.append((plugin_name, plugin))
         return dockable_plugins
 
@@ -404,7 +408,13 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         plugin.sig_redirect_stdio_requested.connect(
             self.redirect_internalshell_stdio)
         plugin.sig_status_message_requested.connect(self.show_status_message)
-        plugin.sig_unmaximize_plugin_requested.connect(self.unmaximize_plugin)
+
+        # Note: connect each overload explicitly. A slot is attached to a
+        # single overload only, so the no-arg one needs a slot that can't take
+        # arguments -- hence the partial (see CONTRIBUTING.md for why).
+        plugin.sig_unmaximize_plugin_requested.connect(
+            functools.partial(self.unmaximize_plugin)
+        )
         plugin.sig_unmaximize_plugin_requested[object].connect(
             self.unmaximize_plugin)
 
@@ -419,6 +429,9 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         self.sig_resized.connect(plugin.sig_mainwindow_resized)
         self.sig_window_state_changed.connect(
             plugin.sig_mainwindow_state_changed)
+        self.sig_focused_plugin_changed.connect(
+            plugin.sig_focused_plugin_changed
+        )
 
         # Register plugin
         plugin._register(omit_conf=omit_conf)
@@ -543,7 +556,11 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         this plugin to view (if it's hidden) and gives it focus (if
         possible).
         """
-        self.layouts.switch_to_plugin(plugin, force_focus=force_focus)
+        # This is necessary to avoid an error when layouts is not ready.
+        # Fixes spyder-ide/spyder#22639
+        logger.debug(f"Switch to {plugin} while Layouts plugin is {self.layouts}")
+        if self.layouts is not None:
+            self.layouts.switch_to_plugin(plugin, force_focus=force_focus)
 
     def unmaximize_plugin(self, not_this_plugin=None):
         """
@@ -632,9 +649,11 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         """Setup main window."""
         PLUGIN_REGISTRY.sig_plugin_ready.connect(
             lambda plugin_name, omit_conf: self.register_plugin(
-                plugin_name, omit_conf=omit_conf))
+                plugin_name, omit_conf=omit_conf
+            )
+        )
 
-        PLUGIN_REGISTRY.set_main(self)
+        PLUGIN_REGISTRY.main = self
 
         logger.info("*** Start of MainWindow setup ***")
 
@@ -647,120 +666,13 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         qapp = QApplication.instance()
         set_links_color(qapp)
 
-        # Set css_path as a configuration to be used by the plugins.
-        # TODO: Remove circular dependency between help and ipython console
-        # and remove this import. Help plugin should take care of it
-        from spyder.plugins.help.utils.sphinxify import CSS_PATH, DARK_CSS_PATH
-
-        ui_theme = self.get_conf('ui_theme', section='appearance')
-        color_scheme = self.get_conf('selected', section='appearance')
-
-        if ui_theme == 'dark':
-            css_path = DARK_CSS_PATH
-        elif ui_theme == 'light':
-            css_path = CSS_PATH
-        elif ui_theme == 'automatic':
-            if not is_dark_font_color(color_scheme):
-                css_path = DARK_CSS_PATH
-            else:
-                css_path = CSS_PATH
-
-        self.set_conf('css_path', css_path, section='appearance')
-
         # Status bar
         status = self.statusBar()
         status.setObjectName("StatusBar")
         status.showMessage(_("Welcome to Spyder!"), 5000)
 
-        # Load and register internal and external plugins
-        external_plugins = find_external_plugins()
-        internal_plugins = find_internal_plugins()
-        all_plugins = external_plugins.copy()
-        all_plugins.update(internal_plugins.copy())
-
-        # Determine 'enable' config for plugins that have it.
-        enabled_plugins = {}
-        registry_internal_plugins = {}
-        registry_external_plugins = {}
-
-        for plugin in all_plugins.values():
-            plugin_name = plugin.NAME
-            plugin_main_attribute_name = (
-                self._INTERNAL_PLUGINS_MAPPING[plugin_name]
-                if plugin_name in self._INTERNAL_PLUGINS_MAPPING
-                else plugin_name)
-
-            if plugin_name in internal_plugins:
-                registry_internal_plugins[plugin_name] = (
-                    plugin_main_attribute_name, plugin)
-                enable_option = "enable"
-                enable_section = plugin_main_attribute_name
-            else:
-                registry_external_plugins[plugin_name] = (
-                    plugin_main_attribute_name, plugin)
-
-                # This is a workaround to allow disabling external plugins.
-                # Because of the way the current config implementation works,
-                # an external plugin config option (e.g. 'enable') can only be
-                # read after the plugin is loaded. But here we're trying to
-                # decide if the plugin should be loaded if it's enabled. So,
-                # for now we read (and save, see the config page associated to
-                # PLUGIN_REGISTRY) that option in our internal config options.
-                # See spyder-ide/spyder#17464 for more details.
-                enable_option = f"{plugin_main_attribute_name}/enable"
-                enable_section = PLUGIN_REGISTRY._external_plugins_conf_section
-
-            try:
-                if self.get_conf(enable_option, section=enable_section):
-                    enabled_plugins[plugin_name] = plugin
-                    PLUGIN_REGISTRY.set_plugin_enabled(plugin_name)
-            except (cp.NoOptionError, cp.NoSectionError):
-                enabled_plugins[plugin_name] = plugin
-                PLUGIN_REGISTRY.set_plugin_enabled(plugin_name)
-
-        PLUGIN_REGISTRY.set_all_internal_plugins(registry_internal_plugins)
-        PLUGIN_REGISTRY.set_all_external_plugins(registry_external_plugins)
-
-        # Instantiate internal Spyder 5 plugins
-        for plugin_name in internal_plugins:
-            if plugin_name in enabled_plugins:
-                PluginClass = internal_plugins[plugin_name]
-                if issubclass(PluginClass, SpyderPluginV2):
-                    # Disable plugins that use web widgets (currently Help and
-                    # Online Help) if the user asks for it.
-                    # See spyder-ide/spyder#16518
-                    # The plugins that require QtWebengine must declare
-                    # themselves as needing that dependency
-                    # https://github.com/spyder-ide/spyder/pull/22196#issuecomment-2189377043
-                    if PluginClass.REQUIRE_WEB_WIDGETS and (
-                        not WEBENGINE or
-                        self._cli_options.no_web_widgets
-                    ):
-                        continue
-
-                    PLUGIN_REGISTRY.register_plugin(self, PluginClass,
-                                                    external=False)
-
-        # Instantiate internal Spyder 4 plugins
-        for plugin_name in internal_plugins:
-            if plugin_name in enabled_plugins:
-                PluginClass = internal_plugins[plugin_name]
-                if issubclass(PluginClass, SpyderPlugin):
-                    plugin_instance = PLUGIN_REGISTRY.register_plugin(
-                        self, PluginClass, external=False)
-                    self.preferences.register_plugin_preferences(
-                        plugin_instance)
-
-        # Instantiate external Spyder 5 plugins
-        for plugin_name in external_plugins:
-            if plugin_name in enabled_plugins:
-                PluginClass = external_plugins[plugin_name]
-                try:
-                    plugin_instance = PLUGIN_REGISTRY.register_plugin(
-                        self, PluginClass, external=True)
-                except Exception as error:
-                    print("%s: %s" % (PluginClass, str(error)), file=STDERR)
-                    traceback.print_exc(file=STDERR)
+        # Load and register all plugins
+        PLUGIN_REGISTRY._load_and_register_plugins()
 
         # Set window title
         self.set_window_title()
@@ -799,13 +711,14 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
 
         for plugin_name in PLUGIN_REGISTRY:
             plugin_instance = PLUGIN_REGISTRY.get_plugin(plugin_name)
-            try:
-                plugin_instance.before_mainwindow_visible()
-            except AttributeError:
-                pass
+            plugin_instance.before_mainwindow_visible()
 
         if self.splash is not None:
             self.splash.hide()
+
+        # Hide status bar if its plugin is disabled
+        if not self.is_plugin_enabled(Plugins.StatusBar):
+            self.statusBar().hide()
 
         # Register custom layouts
         if self.layouts is not None:
@@ -826,6 +739,8 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         Actions to be performed only after the main window's `show` method
         is triggered.
         """
+        logger.info("*** Start of MainWindow post-visible setup ***")
+
         # This must be run before the main window is shown.
         # Fixes spyder-ide/spyder#12104
         self.layouts.on_mainwindow_visible()
@@ -851,11 +766,8 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         for plugin_name in PLUGIN_REGISTRY:
             if plugin_name not in (Plugins.Layout, Plugins.Application):
                 plugin = PLUGIN_REGISTRY.get_plugin(plugin_name)
-                try:
-                    plugin.on_mainwindow_visible()
-                    QApplication.processEvents()
-                except AttributeError:
-                    pass
+                plugin.on_mainwindow_visible()
+                QApplication.processEvents()
 
         self.restore_scrollbar_position.emit()
 
@@ -899,6 +811,8 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         self.is_setting_up = False
         self.sig_setup_finished.emit()
 
+        logger.info("*** End of MainWindow post-visible setup ***")
+
     def reopen_last_session(self):
         """
         Reopen last session if no project is active.
@@ -929,10 +843,6 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
             if isinstance(plugin, SpyderDockablePlugin):
                 if plugin.get_conf('undocked_on_window_close', default=False):
                     plugin.create_window()
-            elif isinstance(plugin, SpyderPluginWidget):
-                if plugin.get_option('undocked_on_window_close',
-                                     default=False):
-                    plugin._create_window()
 
     def set_window_title(self):
         """Set window title."""
@@ -951,7 +861,7 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
 
         window_title = self._cli_options.window_title
         if window_title is not None:
-            title += u' -- ' + to_text_string(window_title)
+            title += u' -- ' + str(window_title)
 
         # TODO: Remove self.projects reference once there's an API for setting
         # window title.
@@ -1005,7 +915,14 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
 
     def resizeEvent(self, event):
         """Reimplement Qt method"""
-        if not self.isMaximized() and not self.layouts.get_fullscreen_flag():
+        # This is necessary to avoid an error when layouts is unavailable.
+        # Fixes spyder-ide/spyder#26226
+        logger.debug(f"resizeEvent while Layouts plugin is {self.layouts}")
+        if (
+            not self.isMaximized()
+            and self.layouts is not None
+            and not self.layouts.get_fullscreen_flag()
+        ):
             self.window_size = self.size()
         QMainWindow.resizeEvent(self, event)
 
@@ -1028,17 +945,8 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         """Reimplement Qt method"""
         try:
             for plugin in (self.widgetlist + self.thirdparty_plugins):
-                # TODO: Remove old API
-                try:
-                    # New API
-                    if plugin.get_widget().isAncestorOf(
-                            self.last_focused_widget):
-                        plugin.change_visibility(True)
-                except AttributeError:
-                    # Old API
-                    if plugin.isAncestorOf(self.last_focused_widget):
-                        plugin._visibility_changed(True)
-
+                if plugin.get_widget().isAncestorOf(self.last_focused_widget):
+                    plugin.change_visibility(True)
             QMainWindow.hideEvent(self, event)
         except RuntimeError:
             QMainWindow.hideEvent(self, event)
@@ -1053,31 +961,60 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         """Set splash message"""
         if self.splash is None:
             return
-        if message:
-            logger.info(message)
         self.splash.show()
-        self.splash.showMessage(message,
-                                int(Qt.AlignBottom | Qt.AlignCenter |
-                                    Qt.AlignAbsolute),
-                                QColor(Qt.white))
+        self.splash.showMessage(
+            message,
+            int(Qt.AlignBottom | Qt.AlignCenter | Qt.AlignAbsolute),
+            QColor(Qt.white),
+        )
         QApplication.processEvents()
 
     def change_last_focused_widget(self, old, now):
-        """To keep track of to the last focused widget"""
+        """
+        Keep track of widget and plugin that has keyboard focus.
+
+        This function is connected to the app `focusChanged` signal. It keeps
+        track of the widget and plugin that currently has keyboard focus, so
+        that we can give focus to the last focused widget when restoring it
+        after minimization. It also emits `sig_focused_plugin_changed` if the
+        plugin with focus has changed.
+
+        Parameters
+        ----------
+        old : Optional[QWidget]
+            Widget that used to have keyboard focus.
+        now : Optional[QWidget]
+            Widget that currently has keyboard focus.
+        """
         if (now is None and QApplication.activeWindow() is not None):
             QApplication.activeWindow().setFocus()
             self.last_focused_widget = QApplication.focusWidget()
         elif now is not None:
             self.last_focused_widget = now
 
-        self.previous_focused_widget =  old
+        self.previous_focused_widget = old
+
+        if self.last_focused_widget:
+            for plugin_name, plugin in self.get_dockable_plugins():
+                if self.is_plugin_available(plugin_name):
+                    plugin_widget = plugin.get_widget()
+                    if plugin_widget.isAncestorOf(self.last_focused_widget):
+                        focused_plugin = plugin
+                        break
+            else:
+                focused_plugin = None
+
+            if focused_plugin != self.last_focused_plugin:
+                self.last_focused_plugin = focused_plugin
+                self.sig_focused_plugin_changed.emit(focused_plugin)
 
     def closing(self, cancelable=False, close_immediately=False):
         """Exit tasks"""
         if self.already_closed or self.is_starting_up:
             return True
 
-        self.layouts.save_visible_plugins()
+        if self.layouts is not None:
+            self.layouts.save_visible_plugins()
 
         self.plugin_registry = PLUGIN_REGISTRY
 
@@ -1143,18 +1080,10 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         """
         Add a plugin QDockWidget to the main window.
         """
-        try:
-            # New API
-            if plugin.is_compatible:
-                dockwidget, location = plugin.create_dockwidget(self)
-                self.addDockWidget(location, dockwidget)
-                self.widgetlist.append(plugin)
-        except AttributeError:
-            # Old API
-            if plugin._is_compatible:
-                dockwidget, location = plugin._create_dockwidget()
-                self.addDockWidget(location, dockwidget)
-                self.widgetlist.append(plugin)
+        if plugin.is_compatible:
+            dockwidget, location = plugin.create_dockwidget(self)
+            self.addDockWidget(location, dockwidget)
+            self.widgetlist.append(plugin)
 
     def redirect_internalshell_stdio(self, state):
         console = self.get_plugin(Plugins.Console, error=False)
@@ -1163,27 +1092,6 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
                 console.redirect_stds()
             else:
                 console.restore_stds()
-
-    def open_file(self, fname, external=False):
-        """
-        Open filename with the appropriate application
-        Redirect to the right widget (txt -> editor, spydata -> workspace, ...)
-        or open file outside Spyder (if extension is not supported)
-        """
-        fname = to_text_string(fname)
-        ext = osp.splitext(fname)[1]
-        editor = self.get_plugin(Plugins.Editor, error=False)
-        variableexplorer = self.get_plugin(
-            Plugins.VariableExplorer, error=False)
-
-        if encoding.is_text_file(fname):
-            if editor:
-                editor.load(fname)
-        elif variableexplorer is not None and ext in IMPORT_EXT:
-            variableexplorer.get_widget().import_data(fname)
-        elif not external:
-            fname = file_uri(fname)
-            start_file(fname)
 
     def get_initial_working_directory(self):
         """Return the initial working directory."""
@@ -1209,8 +1117,9 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         if sys.platform == 'darwin' and 'bin/spyder' in fname:
             return
 
-        if osp.isfile(fpath):
-            self.open_file(fpath, external=True)
+        application = self.get_plugin(Plugins.Application, error=False)
+        if osp.isfile(fpath) and application:
+            application.open_file_in_plugin(fpath)
         elif osp.isdir(fpath):
             QMessageBox.warning(
                 self, _("Error"),
@@ -1236,18 +1145,12 @@ class MainWindow(QMainWindow, SpyderMainWindowMixin, SpyderShortcutsMixin):
         """Update dockwidgets features settings."""
         for plugin in (self.widgetlist + self.thirdparty_plugins):
             features = plugin.dockwidget.FEATURES
-
             plugin.dockwidget.setFeatures(features)
 
-            try:
-                # New API
-                margin = 0
-                if self.get_conf('use_custom_margin'):
-                    margin = self.get_conf('custom_margin')
-                plugin.update_margins(margin)
-            except AttributeError:
-                # Old API
-                plugin._update_margins()
+            margin = 0
+            if self.get_conf('use_custom_margin'):
+                margin = self.get_conf('custom_margin')
+            plugin.update_margins(margin)
 
     @Slot()
     def show_preferences(self):
@@ -1418,17 +1321,36 @@ def main(options, args):
         else:
             mainwindow = create_window(MainWindow, app, splash, options, args)
     except FontError:
-        QMessageBox.information(
-            None, "Spyder",
-            "It was not possible to load Spyder's icon theme, so Spyder "
-            "cannot start on your system. The most probable causes for this "
-            "are either that you are using a Windows version earlier than "
-            "Windows 10 1803/Windows Server 2019, which is no longer "
-            "supported by Spyder or Microsoft, or your system administrator "
-            "has disabled font installation for non-admin users. Please "
-            "upgrade Windows or ask your system administrator for help to "
-            "allow Spyder to start."
+        fonts_directory, fonts = get_fonts_info()
+        fonts_list = "".join(
+            [f"<li><code>{font}</code></li>" for font in fonts]
         )
+        fonts_message = QMessageBox(
+            QMessageBox.Icon.Information,
+            "Spyder",
+            _("It was not possible to load Spyder's icon theme, so Spyder "
+              "cannot start on your system. The most probable causes for this "
+              "are either that you are using a Windows version earlier than "
+              "Windows 10 1803/Windows Server 2019, which is no longer "
+              "supported by Spyder or Microsoft, or your system administrator "
+              "has disabled font installation for non-admin users.<br><br>"
+              "Please ask your system administrator for help to upgrade "
+              "Windows or to install for all users the following fonts:"
+              "<ul>{fonts_list}</ul>which are located at:<br><br>"
+              "<code>{fonts_directory}</code><br><br>"
+              "If you have administrator privileges, you can run the "
+              "following command in a Command Prompt to install the required "
+              "fonts:<br><br>"
+              "<code>qta-install-fonts-all-users</code>").format(
+                fonts_list=fonts_list, fonts_directory=fonts_directory,
+            ),
+            QMessageBox.StandardButton.Ok
+        )
+        fonts_message.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        fonts_message.exec_()
+
     if mainwindow is None:
         # An exception occurred
         if splash is not None:

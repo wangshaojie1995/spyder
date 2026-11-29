@@ -19,10 +19,10 @@ import shutil
 import sys
 
 # Third party imports
-from qtpy import PYQT5, PYQT6
-from qtpy.compat import getexistingdirectory, getsavefilename
+from qtpy.compat import getexistingdirectory
 from qtpy.QtCore import (
     QDir,
+    QFile,
     QMimeData,
     QSortFilterProxyModel,
     Qt,
@@ -31,13 +31,14 @@ from qtpy.QtCore import (
     Signal,
     Slot,
 )
-from qtpy.QtGui import QDrag
+from qtpy.QtGui import QClipboard, QDrag
 from qtpy.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QDialog,
     QDialogButtonBox,
     QFileSystemModel,
+    QGridLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -46,7 +47,6 @@ from qtpy.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
-    QTextEdit,
     QToolTip,
     QTreeView,
     QVBoxLayout,
@@ -55,13 +55,17 @@ from qtpy.QtWidgets import (
 # Local imports
 from spyder.api.config.decorators import on_conf_change
 from spyder.api.translations import _
+from spyder.api.widgets.comboboxes import SpyderComboBox
 from spyder.api.widgets.dialogs import SpyderDialogButtonBox
 from spyder.api.widgets.mixins import SpyderWidgetMixin
 from spyder.config.base import get_home_dir
-from spyder.config.main import NAME_FILTERS
 from spyder.plugins.explorer.widgets.utils import (
-    create_script, fixpath, IconProvider, show_in_external_file_explorer)
-from spyder.py3compat import to_binary_string
+    create_script,
+    fixpath,
+    IconProvider,
+    is_unc_path,
+    show_in_external_file_explorer,
+)
 from spyder.utils import encoding
 from spyder.utils.icon_manager import ima
 from spyder.utils import misc, programs, vcs
@@ -96,7 +100,6 @@ class DirViewActions:
     ToggleHiddenFiles = 'toggle_show_hidden_action'
 
     # Triggers
-    EditNameFilters = 'edit_name_filters_action'
     NewFile = 'new_file_action'
     NewModule = 'new_module_action'
     NewFolder = 'new_folder_action'
@@ -143,16 +146,6 @@ class DirViewContextMenuSections:
     New = 'new_section'
     System = 'system_section'
     VersionControl = 'version_control_section'
-
-
-class ExplorerTreeWidgetActions:
-    # Toggles
-    ToggleFilter = 'toggle_filter_files_action'
-
-    # Triggers
-    Next = 'next_action'
-    Parent = 'parent_action'
-    Previous = 'previous_action'
 
 
 # ---- Styles
@@ -218,7 +211,55 @@ class DirViewItemDelegate(QStyledItemDelegate):
 
 # ---- Widgets
 # ----------------------------------------------------------------------------
-class DirView(QTreeView, SpyderWidgetMixin):
+class QInputDialogCombobox(QDialog):
+    """
+    Custom input dialog with a text edit and combobox.
+    """
+
+    def __init__(self, parent, title, label, items, label_combo, **kwargs):
+        super().__init__(parent, **kwargs)
+
+        if title is not None:
+            self.setWindowTitle(title)
+
+        self.setMinimumWidth(350)
+
+        grid_layout = QGridLayout()
+
+        self.text_edit = QLineEdit()
+        grid_layout.addWidget(QLabel(label), 0, 0)
+        grid_layout.addWidget(self.text_edit, 1, 0)
+
+        combo_label = QLabel(label_combo)
+        self.combo = SpyderComboBox(self)
+        self.combo.addItems(items)
+        grid_layout.addWidget(combo_label, 0, 1)
+        grid_layout.addWidget(self.combo, 1, 1)
+
+        bbox = SpyderDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+        )
+        bbox.accepted.connect(self.accept)
+        bbox.rejected.connect(self.reject)
+
+        layout = QVBoxLayout()
+        layout.addLayout(grid_layout)
+        layout.addWidget(bbox)
+        self.setLayout(layout)
+        self.text_edit.setFocus()
+
+    @staticmethod
+    def get_text_and_item(parent, title, label, items, label_combo):
+        dialog = QInputDialogCombobox(parent, title, label, items, label_combo)
+
+        ok = dialog.exec_()
+        if ok:
+            return dialog.text_edit.text(), dialog.combo.currentText(), True
+        else:
+            return '', '', False
+
+
+class DirView(SpyderWidgetMixin, QTreeView):
     """Base file/directory tree view."""
 
     # Signals
@@ -334,11 +375,8 @@ class DirView(QTreeView, SpyderWidgetMixin):
         parent: QWidget
             Parent QWidget of the widget.
         """
-        if PYQT5 or PYQT6:
-            super().__init__(parent=parent, class_parent=parent)
-        else:
-            QTreeView.__init__(self, parent)
-            SpyderWidgetMixin.__init__(self, class_parent=parent)
+        QTreeView.__init__(self, parent)
+        SpyderWidgetMixin.__init__(self, class_parent=parent)
 
         # Attributes
         self._parent = parent
@@ -523,13 +561,6 @@ class DirView(QTreeView, SpyderWidgetMixin):
             option='show_hidden'
         )
 
-        self.filters_action = self.create_action(
-            DirViewActions.EditNameFilters,
-            text=_("Edit filter settings..."),
-            icon=self.create_icon('filter'),
-            triggered=self.edit_filter,
-        )
-
         self.create_action(
             DirViewActions.ToggleSingleClick,
             text=_("Single click to open"),
@@ -712,7 +743,10 @@ class DirView(QTreeView, SpyderWidgetMixin):
 
         # Make actions visible conditionally
         self.move_action.setVisible(
-            all([fixpath(osp.dirname(fname)) == basedir for fname in fnames]))
+            all(
+                [fixpath(osp.dirname(fname)) == basedir for fname in fnames])
+                and only_files
+            )
         self.open_external_action.setVisible(False)
         self.open_interpreter_action.setVisible(only_dirs)
         self.open_with_spyder_action.setVisible(only_files and only_valid)
@@ -841,9 +875,14 @@ class DirView(QTreeView, SpyderWidgetMixin):
         # Needed to handle not initialized menu.
         # See spyder-ide/spyder#6975
         try:
-            fnames = self.get_selected_filenames()
-            if len(fnames) != 0:
-                self.context_menu.popup(event.globalPos())
+            # Set as selected index on top of which a right-click is done so
+            # that context menu actions work on it, which is what users expect.
+            # Fixes spyder-ide/spyder#22609.
+            index = self.indexAt(event.pos())
+            if index.isValid():
+                self.setCurrentIndex(index)
+
+            self.context_menu.popup(event.globalPos())
         except AttributeError:
             pass
 
@@ -883,6 +922,8 @@ class DirView(QTreeView, SpyderWidgetMixin):
 
         Taken from https://stackoverflow.com/a/13142586/438386
         """
+        if event.button() == Qt.RightButton:
+            return
         clicked_index = self.indexAt(event.pos())
         if clicked_index.isValid():
             vrect = self.visualRect(clicked_index)
@@ -891,6 +932,13 @@ class DirView(QTreeView, SpyderWidgetMixin):
                 self.expanded_or_colapsed_by_mouse = True
             else:
                 self.expanded_or_colapsed_by_mouse = False
+        else:
+            # Clear selection if users click on an empty region. This improves
+            # the context menu UX because it makes the current directory to be
+            # used for its operations (i.e. creating a new folder or directory,
+            # copying its path, etc).
+            self.selectionModel().clear()
+
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -976,6 +1024,8 @@ class DirView(QTreeView, SpyderWidgetMixin):
         """Return filename associated with *index*"""
         if index:
             return osp.normpath(str(self.fsmodel.filePath(index)))
+        else:
+            return osp.normpath(str(self.fsmodel.rootPath()))
 
     def get_index(self, filename):
         """Return index associated with filename"""
@@ -984,11 +1034,17 @@ class DirView(QTreeView, SpyderWidgetMixin):
     def get_selected_filenames(self):
         """Return selected filenames"""
         fnames = []
-        if self.selectionMode() == self.ExtendedSelection:
+        if (
+            self.selectionMode()
+            == QAbstractItemView.SelectionMode.ExtendedSelection
+        ):
             if self.selectionModel() is not None:
                 fnames = [self.get_filename(idx) for idx in
                           self.selectionModel().selectedRows()]
         else:
+            fnames = [self.get_filename(self.currentIndex())]
+
+        if not fnames:
             fnames = [self.get_filename(self.currentIndex())]
 
         return fnames
@@ -1053,51 +1109,6 @@ class DirView(QTreeView, SpyderWidgetMixin):
         raise NotImplementedError('To be implemented by subclasses')
 
     @Slot()
-    def edit_filter(self):
-        """Edit name filters."""
-        # Create Dialog
-        dialog = QDialog(self)
-        dialog.resize(500, 300)
-        dialog.setWindowTitle(_('Edit filter settings'))
-
-        # Create dialog contents
-        description_label = QLabel(
-            _('Filter files by name, extension, or more using '
-              '<a href="https://en.wikipedia.org/wiki/Glob_(programming)">glob'
-              ' patterns.</a> Please enter the glob patterns of the files you '
-              'want to show, separated by commas.'))
-        description_label.setOpenExternalLinks(True)
-        description_label.setWordWrap(True)
-        filters = QTextEdit(", ".join(self.get_conf('name_filters')),
-                            parent=self)
-        layout = QVBoxLayout()
-        layout.addWidget(description_label)
-        layout.addWidget(filters)
-
-        def handle_ok():
-            filter_text = filters.toPlainText()
-            filter_text = [f.strip() for f in str(filter_text).split(',')]
-            self.set_name_filters(filter_text)
-            dialog.accept()
-
-        def handle_reset():
-            self.set_name_filters(NAME_FILTERS)
-            filters.setPlainText(", ".join(self.get_conf('name_filters')))
-
-        # Dialog buttons
-        button_box = SpyderDialogButtonBox(
-            QDialogButtonBox.Reset
-            | QDialogButtonBox.Ok
-            | QDialogButtonBox.Cancel
-        )
-        button_box.accepted.connect(handle_ok)
-        button_box.rejected.connect(dialog.reject)
-        button_box.button(QDialogButtonBox.Reset).clicked.connect(handle_reset)
-        layout.addWidget(button_box)
-        dialog.setLayout(layout)
-        dialog.show()
-
-    @Slot()
     def open(self, fnames=None):
         """Open files with the appropriate application"""
         if fnames is None or isinstance(fnames, bool):
@@ -1150,14 +1161,15 @@ class DirView(QTreeView, SpyderWidgetMixin):
         Reimplemented in project explorer widget
         """
         while osp.exists(dirname):
-            try:
-                shutil.rmtree(dirname, onerror=misc.onerror)
-            except Exception as e:
-                # This handles a Windows problem with shutil.rmtree.
-                # See spyder-ide/spyder#8567.
-                if type(e).__name__ == "OSError":
-                    error_path = str(e.filename)
-                    shutil.rmtree(error_path, ignore_errors=True)
+            QFile.moveToTrash(dirname)
+
+    def refresh_unwatched_folder(self):
+        """
+        Refresh the current folder if Qt doesn't watch it for changes.
+
+        Reimplemented in the file explorer widget.
+        """
+        pass
 
     def delete_file(self, fname, multiple, yes_to_all):
         """Delete file"""
@@ -1169,7 +1181,10 @@ class DirView(QTreeView, SpyderWidgetMixin):
         if yes_to_all is None:
             answer = QMessageBox.warning(
                 self, _("Delete"),
-                _("Do you really want to delete <b>%s</b>?"
+                _("Do you really want to delete <b>%s</b>?\n"
+                  "<br><br>"
+                  "<b>Note</b>: This file or directory will be moved to the "
+                  "trash can."
                   ) % osp.basename(fname), buttons)
             if answer == QMessageBox.No:
                 return yes_to_all
@@ -1239,6 +1254,9 @@ class DirView(QTreeView, SpyderWidgetMixin):
                     self.sig_renamed.emit(fname, path)
                 else:
                     self.sig_tree_renamed.emit(fname, path)
+
+                self.refresh_unwatched_folder()
+
                 return path
             except EnvironmentError as error:
                 QMessageBox.critical(
@@ -1252,7 +1270,20 @@ class DirView(QTreeView, SpyderWidgetMixin):
         """Show file in external file explorer"""
         if fnames is None or isinstance(fnames, bool):
             fnames = self.get_selected_filenames()
-        show_in_external_file_explorer(fnames)
+
+        try:
+            show_in_external_file_explorer(fnames)
+        except FileNotFoundError as error:
+            if "xdg-open" in str(error):
+                msg_title = _("Error")
+                msg = _(
+                    "Spyder can't show this file in the external file "
+                    "explorer because the <tt>xdg-utils</tt> package is not "
+                    "available on your system."
+                )
+                QMessageBox.critical(
+                    self._parent, msg_title, msg, QMessageBox.Ok
+                )
 
     @Slot()
     def rename(self, fnames=None):
@@ -1267,7 +1298,7 @@ class DirView(QTreeView, SpyderWidgetMixin):
     @Slot()
     def move(self, fnames=None, directory=None):
         """Move files/directories"""
-        if fnames is None:
+        if fnames is None or isinstance(fnames, bool):
             fnames = self.get_selected_filenames()
         orig = fixpath(osp.dirname(fnames[0]))
         while True:
@@ -1294,6 +1325,8 @@ class DirView(QTreeView, SpyderWidgetMixin):
                     _("<b>Unable to move <i>%s</i></b>"
                       "<br><br>Error message:<br>%s"
                       ) % (basename, str(error)))
+
+        self.refresh_unwatched_folder()
 
     def create_new_folder(self, current_path, title, subtitle, is_package):
         """Create new folder"""
@@ -1324,7 +1357,7 @@ class DirView(QTreeView, SpyderWidgetMixin):
                     fname = osp.join(dirname, '__init__.py')
                     try:
                         with open(fname, 'wb') as f:
-                            f.write(to_binary_string('#'))
+                            f.write(b'#')
                     except OSError as error:
                         QMessageBox.critical(
                             self,
@@ -1335,6 +1368,8 @@ class DirView(QTreeView, SpyderWidgetMixin):
                             )
                             % (fname, str(error)),
                         )
+
+            self.refresh_unwatched_folder()
 
     def get_selected_dir(self):
         """ Get selected dir
@@ -1357,19 +1392,37 @@ class DirView(QTreeView, SpyderWidgetMixin):
         subtitle = _('Folder name:')
         self.create_new_folder(basedir, title, subtitle, is_package=False)
 
-    def create_new_file(self, current_path, title, filters, create_func):
+    def create_new_file(self, current_path, title, subtitle, ext, create_func):
         """Create new file
         Returns True if successful"""
         if current_path is None:
             current_path = ''
         if osp.isfile(current_path):
             current_path = osp.dirname(current_path)
+
         self.sig_redirect_stdio_requested.emit(False)
-        fname, _selfilter = getsavefilename(self, title, current_path, filters)
+
+        if not ext:
+            name, valid = QInputDialog.getText(
+                self, title, subtitle, QLineEdit.Normal, ""
+            )
+            fname = osp.join(current_path, str(name))
+        else:
+            name, ext, valid = QInputDialogCombobox.get_text_and_item(
+                self,
+                title,
+                label=subtitle,
+                items=ext,
+                label_combo=_("Extension:"),
+            )
+            fname = osp.join(current_path, str(name) + str(ext))
+
         self.sig_redirect_stdio_requested.emit(True)
-        if fname:
+
+        if fname and valid:
             try:
                 create_func(fname)
+                self.refresh_unwatched_folder()
                 return fname
             except EnvironmentError as error:
                 QMessageBox.critical(
@@ -1386,7 +1439,7 @@ class DirView(QTreeView, SpyderWidgetMixin):
             basedir = self.get_selected_dir()
 
         title = _("New file")
-        filters = _("All files")+" (*)"
+        subtitle = _('File name:')
 
         def create_func(fname):
             """File creation callback"""
@@ -1394,8 +1447,11 @@ class DirView(QTreeView, SpyderWidgetMixin):
                 create_script(fname)
             else:
                 with open(fname, 'wb') as f:
-                    f.write(to_binary_string(''))
-        fname = self.create_new_file(basedir, title, filters, create_func)
+                    f.write(b'')
+
+        fname = self.create_new_file(
+            basedir, title, subtitle, None, create_func
+        )
         if fname is not None:
             self.open([fname])
 
@@ -1441,7 +1497,7 @@ class DirView(QTreeView, SpyderWidgetMixin):
                                              clipboard_files)
             else:
                 clipboard_files = clipboard_files[0]
-        cb.setText(clipboard_files, mode=cb.Clipboard)
+        cb.setText(clipboard_files, mode=QClipboard.Mode.Clipboard)
 
     @Slot()
     def copy_absolute_path(self):
@@ -1464,7 +1520,7 @@ class DirView(QTreeView, SpyderWidgetMixin):
             file_content = QMimeData()
             file_content.setUrls([QUrl.fromLocalFile(_fn) for _fn in fnames])
             cb = QApplication.clipboard()
-            cb.setMimeData(file_content, mode=cb.Clipboard)
+            cb.setMimeData(file_content, mode=QClipboard.Mode.Clipboard)
         except Exception as e:
             QMessageBox.critical(
                 self, _('File/Folder copy error'),
@@ -1479,19 +1535,12 @@ class DirView(QTreeView, SpyderWidgetMixin):
         if not isinstance(fnames, (tuple, list)):
             fnames = [fnames]
         if len(fnames) >= 1:
-            try:
-                selected_item = osp.commonpath(fnames)
-            except AttributeError:
-                #  py2 does not have commonpath
-                if len(fnames) > 1:
-                    selected_item = osp.normpath(
-                            osp.dirname(osp.commonprefix(fnames)))
-                else:
-                    selected_item = fnames[0]
+            selected_item = osp.commonpath(fnames)
             if osp.isfile(selected_item):
                 parent_path = osp.dirname(selected_item)
             else:
                 parent_path = osp.normpath(selected_item)
+
             cb_data = QApplication.clipboard().mimeData()
             if cb_data.hasUrls():
                 urls = cb_data.urls()
@@ -1547,6 +1596,8 @@ class DirView(QTreeView, SpyderWidgetMixin):
                                                  _("Unsupported copy"
                                                    " operation. The error was:"
                                                    "\n\n") + str(e))
+
+                self.refresh_unwatched_folder()
             else:
                 QMessageBox.critical(self, _("No file in clipboard"),
                                      _("No file in the clipboard. Please copy"
@@ -1798,7 +1849,7 @@ class DirView(QTreeView, SpyderWidgetMixin):
     def new_package(self, basedir=None):
         """New package"""
 
-        if basedir is None or isinstance(basedir, None):
+        if basedir is None or isinstance(basedir, bool):
             basedir = self.get_selected_dir()
 
         title = _('New package')
@@ -1813,12 +1864,13 @@ class DirView(QTreeView, SpyderWidgetMixin):
             basedir = self.get_selected_dir()
 
         title = _("New module")
-        filters = _("Python files")+" (*.py *.pyw *.ipy)"
+        subtitle = _('Module name:')
+        filters = ['.py', '.pyw', '.ipy']
 
         def create_func(fname):
             self.sig_module_created.emit(fname)
 
-        self.create_new_file(basedir, title, filters, create_func)
+        self.create_new_file(basedir, title, subtitle, filters, create_func)
 
     def go_to_parent_directory(self):
         pass
@@ -1829,7 +1881,7 @@ class ExplorerTreeWidget(DirView):
     File/directory explorer tree widget.
     """
 
-    sig_dir_opened = Signal(str)
+    sig_dir_opened = Signal(str, str)
     """
     This signal is emitted when the current directory of the explorer tree
     has changed.
@@ -1838,6 +1890,8 @@ class ExplorerTreeWidget(DirView):
     ----------
     new_root_directory: str
         The new root directory path.
+    server_id: str
+        The server identification from where the new root directory is reachable.
 
     Notes
     -----
@@ -1867,41 +1921,6 @@ class ExplorerTreeWidget(DirView):
 
     # ---- SpyderWidgetMixin API
     # ------------------------------------------------------------------------
-    def setup(self):
-        """
-        Perform the setup of the widget.
-        """
-        super().setup()
-
-        # Actions
-        self.previous_action = self.create_action(
-            ExplorerTreeWidgetActions.Previous,
-            text=_("Previous"),
-            icon=self.create_icon('previous'),
-            triggered=self.go_to_previous_directory,
-        )
-        self.next_action = self.create_action(
-            ExplorerTreeWidgetActions.Next,
-            text=_("Next"),
-            icon=self.create_icon('next'),
-            triggered=self.go_to_next_directory,
-        )
-        self.create_action(
-            ExplorerTreeWidgetActions.Parent,
-            text=_("Parent"),
-            icon=self.create_icon('up'),
-            triggered=self.go_to_parent_directory
-        )
-
-        # Toolbuttons
-        self.filter_button = self.create_action(
-            ExplorerTreeWidgetActions.ToggleFilter,
-            text="",
-            icon=ima.icon('filter'),
-            toggled=self.change_filter_state
-        )
-        self.filter_button.setCheckable(True)
-
     def update_actions(self):
         """Update the widget actions."""
         super().update_actions()
@@ -1933,6 +1952,33 @@ class ExplorerTreeWidget(DirView):
     def get_current_folder(self):
         return self.__last_folder
 
+    def refresh_unwatched_folder(self):
+        """Refresh the current folder if Qt doesn't watch it for changes."""
+        folder = self.get_current_folder()
+        if folder is not None and is_unc_path(folder):
+            self.refresh(new_path=folder, force_current=True)
+
+    def _reload_current_folder(self):
+        """
+        Force the model to read again the current folder and its expanded
+        subfolders.
+
+        Notes
+        -----
+        QFileSystemModel doesn't have an API to do this. But when its root
+        path changes, it marks the previous one as not populated, so it's
+        read again the next time it's set as root path.
+        """
+        expanded_folders = {
+            self.get_filename(index)
+            for index in self.fsmodel.persistentIndexList()
+            if self.isExpanded(index)
+        }
+
+        for folder in expanded_folders:
+            self.fsmodel.setRootPath(folder)
+        self.fsmodel.setRootPath('')
+
     def refresh(self, new_path=None, force_current=False):
         """
         Refresh widget
@@ -1947,6 +1993,8 @@ class ExplorerTreeWidget(DirView):
         if new_path is None:
             new_path = getcwd_or_home()
         if force_current:
+            if new_path == self.get_current_folder() and is_unc_path(new_path):
+                self._reload_current_folder()
             index = self.set_current_folder(new_path)
             self.expand(index)
             self.setCurrentIndex(index)
@@ -2033,7 +2081,7 @@ class ExplorerTreeWidget(DirView):
             os.chdir(directory)
             self.refresh(new_path=directory, force_current=True)
             if emit:
-                self.sig_dir_opened.emit(directory)
+                self.sig_dir_opened.emit(directory, None)
         except PermissionError:
             QMessageBox.critical(self._parent, "Error",
                                  _("You don't have the right permissions to "

@@ -25,14 +25,20 @@ import pandas
 import pytest
 from flaky import flaky
 from qtpy.QtCore import Qt, QPoint
-from qtpy.QtWidgets import QDateEdit, QMessageBox, QWidget
+from qtpy.QtWidgets import QDateEdit, QLineEdit, QMessageBox, QWidget
 
 # Local imports
 from spyder.config.manager import CONF
 from spyder.widgets.collectionseditor import (
-    CollectionsEditor, CollectionsEditorTableView, CollectionsEditorWidget,
-    CollectionsModel, LARGE_NROWS, natsort, RemoteCollectionsEditorTableView,
-    ROWS_TO_LOAD)
+    CollectionsEditor,
+    CollectionsEditorTableView,
+    CollectionsEditorWidget,
+    CollectionsModel,
+    LARGE_NROWS,
+    natsort,
+    RemoteCollectionsEditorTableView,
+    ROWS_TO_LOAD,
+)
 from spyder.plugins.variableexplorer.widgets.collectionsdelegate import (
     SELECT_ROW_BUTTON_SIZE
 )
@@ -53,6 +59,11 @@ LOCATION = path.realpath(os.path.join(os.getcwd(), os.path.dirname(__file__)))
 # =============================================================================
 def data(cm, i, j):
     return cm.data(cm.index(i, j))
+
+
+def data_col(cm, j):
+    n_rows = cm.rowCount()
+    return [cm.data(cm.index(i, j)) for i in range(n_rows)]
 
 
 def data_table(cm, n_rows, n_cols):
@@ -96,10 +107,10 @@ def test_rename_variable(qtbot):
     editor.rename_item(new_name='b2')
     assert editor.model().rowCount() == 5
     assert data(editor.model(), 0, 0) == 'a'
-    assert data(editor.model(), 1, 0) == 'b2'
-    assert data(editor.model(), 2, 0) == 'c'
-    assert data(editor.model(), 3, 0) == 'd'
-    assert data(editor.model(), 4, 0) == 'e'
+    assert data(editor.model(), 1, 0) == 'c'
+    assert data(editor.model(), 2, 0) == 'd'
+    assert data(editor.model(), 3, 0) == 'e'
+    assert data(editor.model(), 4, 0) == 'b2'
 
     # Reset variables and try renaming one again
     new_variables = {'a': 1,
@@ -115,10 +126,10 @@ def test_rename_variable(qtbot):
     assert editor.model().rowCount() == 6
     assert data(editor.model(), 0, 0) == 'a'
     assert data(editor.model(), 1, 0) == 'b2'
-    assert data(editor.model(), 2, 0) == 'b3'
-    assert data(editor.model(), 3, 0) == 'c'
-    assert data(editor.model(), 4, 0) == 'd'
-    assert data(editor.model(), 5, 0) == 'e'
+    assert data(editor.model(), 2, 0) == 'c'
+    assert data(editor.model(), 3, 0) == 'd'
+    assert data(editor.model(), 4, 0) == 'e'
+    assert data(editor.model(), 5, 0) == 'b3'
 
 
 def test_remove_variable(qtbot):
@@ -302,27 +313,21 @@ def test_create_dataframeeditor_with_correct_format(qtbot):
 
 
 def test_collectionsmodel_with_two_ints():
-    coll = {'x': 1, 'y': 2}
+    coll = {'y': 2, 'x': 1}
     cm = CollectionsModel(MockParent(), coll)
 
     assert cm.rowCount() == 2
     assert cm.columnCount() == 4
-    # dict is unordered, so first row might be x or y
-    assert data(cm, 0, 0) in {'x',
-                              'y'}
-    if data(cm, 0, 0) == 'x':
-        row_with_x = 0
-        row_with_y = 1
-    else:
-        row_with_x = 1
-        row_with_y = 0
-    assert data(cm, row_with_x, 1) == 'int'
-    assert data(cm, row_with_x, 2) == 1
-    assert data(cm, row_with_x, 3) == '1'
-    assert data(cm, row_with_y, 0) == 'y'
-    assert data(cm, row_with_y, 1) == 'int'
-    assert data(cm, row_with_y, 2) == 1
-    assert data(cm, row_with_y, 3) == '2'
+
+    # dict is sorted by insertion order
+    assert data(cm, 0, 0) == 'y'
+    assert data(cm, 0, 1) == 'int'
+    assert data(cm, 0, 2) == 1
+    assert data(cm, 0, 3) == '2'
+    assert data(cm, 1, 0) == 'x'
+    assert data(cm, 1, 1) == 'int'
+    assert data(cm, 1, 2) == 1
+    assert data(cm, 1, 3) == '1'
 
 
 def test_collectionsmodel_with_index():
@@ -354,6 +359,17 @@ def test_shows_dataframeeditor_when_editing_index(monkeypatch):
         mockDataFrameEditor_instance.show.assert_called_once_with()
 
 
+def test_shows_collectioneditor_when_editing_frozenset():
+    fs = frozenset('Spyder')
+    editor = CollectionsEditorTableView(None, {'fs': fs})
+    name_to_patch = 'spyder.widgets.collectionseditor.CollectionsEditor'
+    with patch(name_to_patch) as MockCollectionsEditor:
+        editor.delegate.createEditor(
+            None, None, editor.model().index(0, 3)
+        )
+    MockCollectionsEditor.return_value.show.assert_called_once_with()
+
+
 def test_sort_numpy_numeric_collectionsmodel():
     if parse(numpy.__version__) >= parse("2.0.0"):
         np20 = True
@@ -379,7 +395,7 @@ def test_sort_numpy_numeric_collectionsmodel():
     # Sort by index
     cm.sort(0)
     assert data_table(cm, 10, 4) == [
-        list(range(0, 10)),
+        list(range(10)),
         ["float64"] * 10,
         [1] * 10,
         [
@@ -426,7 +442,7 @@ def test_sort_float_collectionsmodel():
     assert cm.rowCount() == 10
     assert cm.columnCount() == 4
     cm.sort(0)  # sort by index
-    assert data_table(cm, 10, 4) == [list(range(0, 10)),
+    assert data_table(cm, 10, 4) == [list(range(10)),
                                      [u'float']*10,
                                      [1]*10,
                                      ['1e+16', '10.0', '1.0', '0.1',
@@ -441,6 +457,10 @@ def test_sort_float_collectionsmodel():
                                       '0.1', '1.0', '10.0', '1e+16']]
 
 
+@pytest.mark.skipif(
+    parse(pandas.__version__) < parse("3.0.0"),
+    reason="Fails with versions older than Pandas 3.0"
+)
 def test_sort_collectionsmodel():
     var_list1 = [0, 1, 2]
     var_list2 = [3, 4, 5, 6]
@@ -477,8 +497,8 @@ def test_sort_collectionsmodel():
         ['(3, 3)', '(2, 3)', '(3,)', '(4,)', 1, 3, 4],
         ['Column names: 0, 1, 2',
          'Column names: 0, 1, 2',
-         'Series object of pandas.core.series module',
-         'Series object of pandas.core.series module',
+         'Series object of pandas module',
+         'Series object of pandas module',
          '1',
          '[0, 1, 2]',
          '[3, 4, 5, 6]']]
@@ -490,8 +510,8 @@ def test_sort_collectionsmodel():
         ['(2, 3)', '(3,)', '(3, 3)', '(4,)', 1, 3, 4],
         ['Column names: 0, 1, 2',
          'Column names: 0, 1, 2',
-         'Series object of pandas.core.series module',
-         'Series object of pandas.core.series module',
+         'Series object of pandas module',
+         'Series object of pandas module',
          '1',
          '[0, 1, 2]',
          '[3, 4, 5, 6]']] or data_table(cm, 7, 4) == [
@@ -503,9 +523,9 @@ def test_sort_collectionsmodel():
          '[0, 1, 2]',
          '[3, 4, 5, 6]',
          'Column names: 0, 1, 2',
-         'Series object of pandas.core.series module',
+         'Series object of pandas module',
          'Column names: 0, 1, 2',
-         'Series object of pandas.core.series module',
+         'Series object of pandas module',
          ]]
 
 
@@ -520,6 +540,85 @@ def test_sort_and_fetch_collectionsmodel_with_many_rows():
     for _ in range(3):
         cm.fetchMore()
     assert cm.rowCount() == len(coll)
+
+
+def test_dict_in_tableview_sorting(qtbot):
+    """
+    Test clicking on a column header in an editor showing a dict cycles
+    through sorting in ascending, descending and insertion order.
+    """
+    my_dict = {2: 3, 3: 1, 1: 2}
+    editor = CollectionsEditorTableView(None, my_dict)
+    qtbot.addWidget(editor)
+    editor.show()
+
+    # Test that dict is displayed in insertion order
+    assert data_col(editor.model(), 0) == [2, 3, 1]
+    assert data_col(editor.model(), 3) == ['3', '1', '2']
+
+    # Click on header of first column
+    header = editor.horizontalHeader()
+    x_col0 = header.sectionPosition(0) + header.sectionSize(0) // 2
+    with qtbot.waitSignal(header.sectionClicked, timeout=200):
+        qtbot.mouseClick(
+            header.viewport(), Qt.LeftButton, pos=QPoint(x_col0, 1)
+        )
+
+    # Test that dict is sorted by key
+    assert data_col(editor.model(), 0) == [1, 2, 3]
+    assert data_col(editor.model(), 3) == ['2', '3', '1']
+
+    # Click on header of first column
+    with qtbot.waitSignal(header.sectionClicked, timeout=200):
+        qtbot.mouseClick(
+            header.viewport(), Qt.LeftButton, pos=QPoint(x_col0, 1)
+        )
+
+    # Test that dict is sorted by key in reverse order
+    assert data_col(editor.model(), 0) == [3, 2, 1]
+    assert data_col(editor.model(), 3) == ['1', '3', '2']
+
+    # Click on header of first column
+    with qtbot.waitSignal(header.sectionClicked, timeout=200):
+        qtbot.mouseClick(
+            header.viewport(), Qt.LeftButton, pos=QPoint(x_col0, 1)
+        )
+
+    # Test that dict is displayed in insertion order
+    assert data_col(editor.model(), 0) == [2, 3, 1]
+    assert data_col(editor.model(), 3) == ['3', '1', '2']
+
+    # Click on header of fourth column
+    x_col3 = header.sectionPosition(3) + header.sectionSize(3) // 2
+    with qtbot.waitSignal(header.sectionClicked, timeout=2000):
+        qtbot.mouseClick(
+            header.viewport(), Qt.LeftButton, pos=QPoint(x_col3, 1)
+        )
+
+    # Test that dict is sorted by value
+    assert data_col(editor.model(), 0) == [3, 1, 2]
+    assert data_col(editor.model(), 3) == ['1', '2', '3']
+
+    # Click on header of fourth column
+    with qtbot.waitSignal(header.sectionClicked, timeout=200):
+        qtbot.mouseClick(
+            header.viewport(), Qt.LeftButton, pos=QPoint(x_col3, 1)
+        )
+
+    # Test that dict is sorted by value in reverse order
+    assert data_col(editor.model(), 0) == [2, 1, 3]
+    assert data_col(editor.model(), 3) == ['3', '2', '1']
+
+    # Click on header of first column
+    header = editor.horizontalHeader()
+    with qtbot.waitSignal(header.sectionClicked, timeout=200):
+        qtbot.mouseClick(
+            header.viewport(), Qt.LeftButton, pos=QPoint(x_col0, 1)
+        )
+
+    # Test that dict is sorted by key
+    assert data_col(editor.model(), 0) == [1, 2, 3]
+    assert data_col(editor.model(), 3) == ['2', '3', '1']
 
 
 def test_rename_and_duplicate_item_in_collection_editor():
@@ -741,6 +840,43 @@ def test_edit_mutable_and_immutable_types(monkeypatch):
                                      editor_tup.model().index(4, 3))
     assert mockCollectionsEditor_instance.show.call_count == 4
     assert mockCollectionsEditor_instance.setup.call_args[1]["readonly"]
+
+
+@pytest.mark.parametrize(
+    'exponent, error_expected',
+    [(32_766, False), (32_767, True)]
+)
+def test_edit_large_int(monkeypatch, exponent, error_expected):
+    """
+    Test editing large int values either works or displays an error.
+
+    Regression test for spyder-ide/spyder#21751.
+    """
+    num = 10 ** exponent + 1
+    editor = CollectionsEditorTableView(None, [num])
+    index = editor.model().index(0, 3)
+
+    with patch(
+        'spyder.plugins.variableexplorer.widgets'
+        '.collectionsdelegate.QLineEdit'
+    ) as MockQLineEdit:
+        with patch(
+            'spyder.plugins.variableexplorer.widgets'
+            '.collectionsdelegate.QMessageBox'
+        ) as MockQMessageBox:
+            editor.delegate.createEditor(None, None, index)
+
+    if error_expected:
+        MockQLineEdit.assert_not_called()
+        MockQMessageBox.assert_called_once()
+    else:
+        MockQLineEdit.assert_called_once()
+        MockQMessageBox.assert_not_called()
+
+        line_edit_instance = Mock(spec=QLineEdit)
+        editor.delegate.setEditorData(line_edit_instance, index)
+        expected = '1' + (exponent - 1) * '0' + '1'
+        line_edit_instance.setText.assert_called_once_with(expected)
 
 
 @flaky(max_runs=3)
@@ -1034,24 +1170,30 @@ def test_dicts_natural_sorting_mixed_types():
     editor = CollectionsEditor()
     editor.setup(dictionary)
     cm = editor.widget.editor.source_model
-    cm.sort(0)
     keys = cm.keys
     types = cm.types
     sizes = cm.sizes
 
-    assert keys == ['aStr', 'DSeries', 'kDict']
-    assert types == ['str', 'Series', 'dict']
-    assert sizes == [str_size, (0,), 2]
+    # Initially sorted by insertion order
+    assert keys == ['DSeries', 'aStr', 'kDict']
+    assert types == ['Series', 'str', 'dict']
+    assert sizes == [(0,), str_size, 2]
 
-    assert data_table(cm, 3, 3) == [['aStr', 'DSeries', 'kDict'],
-                                    ['str', 'Series', 'dict'],
-                                    [str_size, '(0,)', 2]]
+    assert data_table(cm, 3, 3) == [
+        ["DSeries", "aStr", "kDict"],
+        ["Series", "str", "dict"],
+        ["(0,)", str_size, 2],
+    ]
 
     # insert an item and check that it is still sorted correctly
     editor.widget.editor.new_value('List', [1, 2, 3])
-    assert data_table(cm, 4, 3) == [['aStr', 'DSeries', 'kDict', 'List'],
-                                    ['str', 'Series', 'dict', 'list'],
-                                    [str_size, '(0,)', 2, 3]]
+    assert data_table(cm, 4, 3) == [
+        ["DSeries", "aStr", "kDict", "List"],
+        ["Series", "str", "dict", "list"],
+        ["(0,)", str_size, 2, 3],
+    ]
+
+    # now sort by key
     cm.sort(0)
     assert data_table(cm, 4, 3) == [['aStr', 'DSeries', 'kDict', 'List'],
                                     ['str', 'Series', 'dict', 'list'],
@@ -1073,7 +1215,8 @@ def test_dicts_natural_sorting_mixed_types():
 def test_collectioneditor_plot(qtbot):
     """
     Test that plotting a list from the collection editor calls the .plot()
-    function in the associated namespace browser.
+    function in the associated namespace browser and that the executing
+    `plot_function` plots the list.
     """
     my_list = [4, 2]
     mock_namespacebrowser = Mock()
@@ -1082,7 +1225,13 @@ def test_collectioneditor_plot(qtbot):
     qtbot.addWidget(cew)
 
     cew.editor.plot('list', 'plot')
-    mock_namespacebrowser.plot.assert_called_once_with(my_list, 'plot')
+    mock_namespacebrowser.plot.assert_called_once()
+
+    plot_function = mock_namespacebrowser.plot.call_args.args[0]
+    mock_figure = Mock()
+    plot_function(mock_figure)
+
+    mock_figure.subplots.return_value.plot.assert_called_once_with(my_list)
 
 
 def test_collectionseditor_select_row_button(qtbot):
@@ -1123,6 +1272,18 @@ def test_collectionseditor_select_row_button(qtbot):
     # Click again and check the row was deselected
     qtbot.mouseClick(table_view.viewport(), Qt.MiddleButton, pos=QPoint(x, y))
     assert table_view.selected_rows() == set()
+
+
+def test_collectionseditorwidget_close_action(mocker, qtbot):
+    """Test CollectionsEditorWidget.close_action is working as expected"""
+    mocker.patch.object(CollectionsEditor, "reject")
+
+    li = [1, 2]
+    editor = CollectionsEditor()
+    editor.setup(li)
+
+    editor.widget.close_action.trigger()
+    assert CollectionsEditor.reject.call_count == 1
 
 
 if __name__ == "__main__":

@@ -1,4 +1,12 @@
-To release a new version of spyder-kernels on PyPI:
+# Instructions to release a new Spyder-kernels version
+
+## Before starting the release
+
+* Create a PR against `master` to update the Changelog with the following command:
+
+    `loghub spyder-ide/spyder-kernels -m vX.X.X`
+
+## To release a new version on PyPI
 
 * Close the respective milestone on Github
 
@@ -6,17 +14,17 @@ To release a new version of spyder-kernels on PyPI:
 
 * git fetch upstream && get merge upstream/3.x
 
-* Update CHANGELOG.md with `loghub spyder-ide/spyder-kernels -m vX.X.X`
-
 * git clean -xfdi
 
 * Update `_version.py` (set release version, remove 'dev0')
 
 * git add . && git commit -m 'Release X.X.X'
 
-* python setup.py sdist
+* python -m pip install --upgrade pip
 
-* python setup.py bdist_wheel
+* pip install --upgrade --upgrade-strategy eager build setuptools twine wheel
+
+* python -bb -X dev -W error -m build
 
 * twine check --strict dist/*
 

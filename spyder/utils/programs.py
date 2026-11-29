@@ -8,6 +8,7 @@
 
 # Standard library imports
 from ast import literal_eval
+import asyncio
 import glob
 from getpass import getuser
 import importlib
@@ -27,10 +28,12 @@ import logging
 # Third party imports
 from packaging.version import parse
 import psutil
+from requests.structures import CaseInsensitiveDict
 from spyder_kernels.utils.pythonenv import is_conda_env
 
 # Local imports
-from spyder.config.base import _, running_under_pytest, get_home_dir
+from spyder.api.translations import _
+from spyder.config.base import running_under_pytest, get_home_dir
 from spyder.utils import encoding
 from spyder.utils.misc import get_python_executable
 
@@ -71,7 +74,7 @@ def get_temp_dir(suffix=None):
     return tempdir
 
 
-def is_program_installed(basename, extra_paths=[]):
+def is_program_installed(basename, extra_paths=None):
     """
     Return program absolute path if installed in PATH.
     Otherwise, return None.
@@ -83,6 +86,7 @@ def is_program_installed(basename, extra_paths=[]):
 
     On macOS systems, a .app is considered installed if it exists.
     """
+    extra_paths = [] if extra_paths is None else extra_paths
     home = get_home_dir()
     if (
         sys.platform == 'darwin'
@@ -90,6 +94,8 @@ def is_program_installed(basename, extra_paths=[]):
         and osp.exists(basename)
     ):
         return basename
+
+    pixi = [osp.join(home, '.pixi', 'bin')]
 
     if os.name == 'posix':
         pyenv = [
@@ -111,20 +117,25 @@ def is_program_installed(basename, extra_paths=[]):
     conda = [osp.join(*p, 'condabin') for p in itertools.product(a, b)]
 
     for path in (
-        extra_paths + conda + pyenv + os.getenv('PATH', []).split(os.pathsep)
+        extra_paths
+        + conda
+        + pyenv
+        + pixi
+        + os.getenv("PATH", []).split(os.pathsep)
     ):
         abspath = osp.join(path, basename)
         if osp.isfile(abspath):
             return abspath
 
 
-def find_program(basename, extra_paths=[]):
+def find_program(basename, extra_paths=None):
     """
     Find program in PATH and return absolute path
 
     Try adding .exe or .bat to basename on Windows platforms
     (return None if not found)
     """
+    extra_paths = [] if extra_paths is None else extra_paths
     names = [basename]
     if os.name == 'nt':
         # Windows platforms
@@ -175,26 +186,21 @@ def alter_subprocess_kwargs_by_platform(**kwargs):
         CONSOLE_CREATION_FLAGS |= CREATE_NO_WINDOW
         kwargs.setdefault('creationflags', CONSOLE_CREATION_FLAGS)
 
-        # ensure Windows subprocess environment has SYSTEMROOT
-        if kwargs.get('env') is not None:
-            # Is SYSTEMROOT, SYSTEMDRIVE in env? case insensitive
+        # Ensure Windows subprocess environment has certain variables
+        if "env" in kwargs:
+            env = CaseInsensitiveDict(kwargs.get("env"))
             for env_var in ['SYSTEMROOT', 'SYSTEMDRIVE', 'USERPROFILE']:
-                if env_var not in map(str.upper, kwargs['env'].keys()):
-                    # Add from os.environ
-                    for k, v in os.environ.items():
-                        if env_var == k.upper():
-                            kwargs['env'].update({k: v})
-                            break  # don't risk multiple values
+                env.setdefault(env_var, os.getenv(env_var))
+            kwargs["env"] = dict(env)
     else:
         # linux and macOS
-        if kwargs.get('env') is not None:
-            if 'HOME' not in kwargs['env']:
-                kwargs['env'].update({'HOME': get_home_dir()})
+        if "env" in kwargs:
+            kwargs["env"].setdefault("HOME", get_home_dir())
 
     return kwargs
 
 
-def run_shell_command(cmdstr, **subprocess_kwargs):
+def run_shell_command(cmdstr, asynchronous=False, **subprocess_kwargs):
     """
     Execute the given shell command.
 
@@ -202,16 +208,28 @@ def run_shell_command(cmdstr, **subprocess_kwargs):
 
     If 'shell' is given in subprocess_kwargs it must be True,
     otherwise ProgramError will be raised.
-    .
+
     If 'executable' is not given in subprocess_kwargs, it will
     be set to the value of the SHELL environment variable.
 
     Note that stdin, stdout and stderr will be set by default
     to PIPE unless specified in subprocess_kwargs.
 
-    :str cmdstr: The string run as a shell command.
-    :subprocess_kwargs: These will be passed to subprocess.Popen.
+    Parameters
+    ----------
+    cmdstr : str
+        The string run as a shell command.
+    asynchronous : bool (False)
+        Whether to return a subprocess.Popen or asyncio.subprocess.Process.
+    **subprocess_kwargs : keyword arguments
+        These will be passed to subprocess.Popen.
     """
+    popen = subprocess.Popen
+    pipe = subprocess.PIPE
+    if asynchronous:
+        popen = asyncio.create_subprocess_shell
+        pipe = asyncio.subprocess.PIPE
+
     if 'shell' in subprocess_kwargs and not subprocess_kwargs['shell']:
         raise ProgramError('The "shell" kwarg may be omitted, but if '
                            'provided it must be True.')
@@ -226,10 +244,10 @@ def run_shell_command(cmdstr, **subprocess_kwargs):
             subprocess_kwargs['executable'] = os.getenv('SHELL')
 
     for stream in ['stdin', 'stdout', 'stderr']:
-        subprocess_kwargs.setdefault(stream, subprocess.PIPE)
+        subprocess_kwargs.setdefault(stream, pipe)
     subprocess_kwargs = alter_subprocess_kwargs_by_platform(
         **subprocess_kwargs)
-    return subprocess.Popen(cmdstr, **subprocess_kwargs)
+    return popen(cmdstr, **subprocess_kwargs)
 
 
 def run_program(program, args=None, **subprocess_kwargs):
@@ -515,7 +533,12 @@ def get_application_icon(fpath):
                 if os.path.isfile(icon_path):
                     icon = QIcon(icon_path)
                 else:
-                    icon = QIcon.fromTheme(icon_path)
+                    theme_icon = QIcon.fromTheme(icon_path)
+                    # Keep the default icon if the theme doesn't provide this
+                    # one (e.g. when no icon theme is available, which gives
+                    # a null icon).
+                    if not theme_icon.isNull():
+                        icon = theme_icon
     else:
         icon = ima.icon('help')
 
@@ -657,11 +680,14 @@ def python_script_exists(package=None, module=None):
             return path
 
 
-def run_python_script(package=None, module=None, args=[], p_args=[]):
+def run_python_script(package=None, module=None, args=None, p_args=None):
     """
     Run Python script in a separate process
     package=None -> module is in sys.path (standard library modules)
     """
+    args = [] if args is None else args
+    p_args = [] if p_args is None else p_args
+
     assert module is not None
     assert isinstance(args, (tuple, list)) and isinstance(p_args, (tuple, list))
     path = python_script_exists(package, module)
@@ -751,7 +777,7 @@ def run_general_file_in_terminal(
 
         # python_exe must be quoted in case it has spaces
         cmd = f'start {windows_shell} ""{executable}" '
-        cmd += ' '.join(p_args)  # + '"'
+        cmd += ' '.join(p_args) + '"'
         logger.info('Executing on external console: %s', cmd)
 
         try:
@@ -978,7 +1004,8 @@ def check_version(actver, version, cmp_op):
 def get_module_version(module_name, interpreter=None):
     """Return module version or None if version can't be retrieved."""
     if interpreter:
-        cmd = dedent("""
+        cmd = dedent(
+            """
             try:
                 import {} as mod
             except Exception:
@@ -989,8 +1016,19 @@ def get_module_version(module_name, interpreter=None):
             """
         ).format(module_name)
 
-        # Use clean environment
-        proc = run_program(interpreter, ['-c', cmd], env={})
+        # Use clean environment while preserving basic environment variables
+        # needed to properly detect installed modules like `spyder-kernels`
+        # from system-wide Python installations on Windows.
+        # See spyder-ide/spyder#20968
+        env = {}
+        if os.name == "nt":
+            if "USERPROFILE" in os.environ:
+                env["USERPROFILE"] = os.environ["USERPROFILE"]
+
+            if "APPDATA" in os.environ:
+                env["APPDATA"] = os.environ["APPDATA"]
+
+        proc = run_program(interpreter, ['-c', cmd], env=env)
         stdout, stderr = proc.communicate()
         stdout = stdout.decode().strip()
 

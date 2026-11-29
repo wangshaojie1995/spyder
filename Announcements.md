@@ -1,34 +1,26 @@
 # Minor release to list
 
-**Subject**: [ANN] Spyder 6.0.3 is released!
+**Subject**: [ANN] Spyder 6.1.9 is released!
 
 
 Hi all,
 
-On the behalf of the [Spyder Project Contributors](https://github.com/spyder-ide/spyder/graphs/contributors),
-I'm pleased to announce that Spyder **6.0.3** has been released and is available for
+On behalf of the [Spyder Project Contributors](https://github.com/spyder-ide/spyder/graphs/contributors),
+I'm pleased to announce that Spyder **6.1.9** has been released and is available for
 Windows, GNU/Linux and MacOS X: https://github.com/spyder-ide/spyder/releases
 
-This release comes six weeks after version 6.0.2 and it contains the
-following important fixes and API changes:
+This release comes five weeks after version 6.1.8 and with the following interesting fixes:
 
-* Restore widget shortcuts to Preferences and allow to change them on the fly.
-* Add support for IPython enhanced tracebacks and use the selected color scheme in the editor when showing them.
-* Improve the way users can select the interface font in Preferences.
-* Activate `Open last closed` shortcut and restore some missing context menu actions in the Editor.
-* Fix several issues when getting selections to run them.
-* Use the `INSTALLER_UNATTENDED` environment variable to not launch Spyder automatically if installing it in batch/silent mode from the standalone installers.
-* Add `plugin_name` kwarg to the `register_shortcut_for_widget` method of
-  `SpyderShortcutsMixin`.
-* The `add_configuration_observer` method was added to `SpyderConfigurationObserver`.
-* Add `items_elide_mode` kwarg to the constructors of `SpyderComboBox` and
-  `SpyderComboBoxWithIcons`.
-* The `sig_item_in_popup_changed` and `sig_popup_is_hidden` signals were added
-  to `SpyderComboBox`, `SpyderComboBoxWithIcons` and `SpyderFontComboBox`.
+- Important fixes
+    * Improve performance of Spyder projects with thousands of files.
+    * Prevent setting a high DPI scaling factor greater than 5.0
+    * Fix debugging cells when `Copy full cell contents` option is enabled.
+    * Fix showing plain text docstrings in the Help pane and other user experience
+      errors in it.
+    * Add support for IPython 9.18+.
 
-In this release we fixed 25 issues and merged 37 pull requests. For a full
-list of fixes, please see our
-[Changelog](https://github.com/spyder-ide/spyder/blob/6.x/CHANGELOG.md).
+For a more complete list of changes, please see our
+[changelog](https://github.com/spyder-ide/spyder/blob/master/changelogs/Spyder-6.md)
 
 Don't forget to follow Spyder updates/news on the project's
 [website](https://www.spyder-ide.org).
@@ -165,65 +157,92 @@ scientific computing and software development.
 
 # Alpha/beta/rc release
 
-**Subject**: [ANN] Spyder 6.0 rc2 is released!
+**Subject**: [ANN] Spyder 6.2.0a4 is released!
 
 
 Hi all,
 
-On the behalf of the [Spyder Project Contributors](https://github.com/spyder-ide/spyder/graphs/contributors),
-I'm pleased to announce the second beta of our next major version: Spyder **6.0**.
+On behalf of the [Spyder Project Contributors](https://github.com/spyder-ide/spyder/graphs/contributors),
+I'm pleased to announce the fourth alpha of our next minor version: Spyder **6.2**.
 
-We've been working on this version for more than one year now and it's working
-relatively well. We encourage all people who like the bleeding edge to give it a try.
+We've been working on this version for more than ten months and we encourage all people
+who like the bleeding edge to give it a try.
 
-Spyder 6.0 comes with the following interesting new features and fixes:
+Spyder 6.2 comes with the following interesting new features and fixes:
 
 - New features
-    * New installers for Windows, Linux and macOS based on Conda and Conda-forge.
-    * Add a Debugger pane to explore the stack frame of the current debugging
-      session.
-    * Add a button to the Debugger pane to pause the current code execution and
-      enter the debugger afterwards.
-    * Add submenu to the `Consoles` menu to start a new console for a specific
-      Conda or Pyenv environment.
-    * Add ability to refresh the open Variable Explorer viewers to reflect the current
-      variable state.
-    * Show plots generated in the Variable Explorer or its viewers in the Plots pane.
-    * Show Matplotlib backend state in status bar.
-    * Make kernel restarts be much faster for the current interpreter.
-    * Turn `runfile`, `debugfile`, `runcell` and related commands into IPython magics.
-    * Add a new way to manage and establish connections with remote servers/kernels
+    * Add a new set of interface themes for the entire application, including popular
+      ones from other IDEs such as Dracula, Miami Nights and Grubvox. They can be
+      set in `Preferences > Appearance`.
+    * Add a button to export Pandas dataframes to Excel, CSV or Json to the dataframe
+      viewer.
+    * Support Polars series in the Variable Explorer.
+    * Add submenu `File > Export` to export the current file in the Editor to HTML or
+      RTF.
+    * Make copy/paste text in the Editor to Microsoft Word or similar programs grab
+      the syntax highlighting theme too.
+    * Add `Ctrl+Alt+Up/Down` shortcuts to move to the next/previous prompt in the
+      IPython console.
+    * Add button to close all open viewers to the Variable Explorer and its viewers.
+    * Add shortcuts and menu entries to expand/collapse all foldable regions in the
+      Editor to the `Source` menu.
+    * Allow Editor and IPython console tabs to be reordered from the browse tabs menu
+      (i.e. the one to the left of tabs) by keeping `Shift` pressed and dragging its
+      entries with the left mouse button.
+    * The position for the close button in tabs (left, right or automatic) can be
+      configured in `Preferences > Application > Panes`.
+    * Add `--reset-hdpi-settings` command line option to reset incorrect high
+      resolution screen settings without altering other options.
+    * Add support to introduce inline (or ghost) completions to the Editor.
+    * Add a `LanguageServices` plugin that merges completions, hover, linting,
+      formatting and the other language features from several providers per
+      language, with per-feature request policies configurable in
+      `Preferences > Completion and linting`. Its LSP client provider runs any
+      number of language servers described only by configuration and detects the
+      languages a server registers.
 
 - Important fixes
-    * Environment variables declared in `~/.bashrc` or `~/.zhrc` are detected and
-      passed to the IPython console.
-    * Support all real number dtypes in the dataframe viewer.
-    * Restore ability to load Hdf5 and Dicom files through the Variable Explorer
-      (this was working in Spyder 4 and before).
+    * Add support for PyQt6 and drop it for PyQt5.
+    * Base the standalone installers in Python 3.13.
+    * Sign the Windows standalone installer so it's not flagged as untrusted.
+    * Greatly improve support to work with Windows network share folders in the
+      Files pane.
+    * Make Spyder projects automatically ignore files in `.gitignore` when tracking
+      changes.
+    * Add support for PySide6 6.9+.
+    * Automatically disable plugins when users disable the ones they depend on (e.g.
+      the Variable Explorer, Debugger and Plots will be auto-disabled if the
+      IPython Console is disabled because they can't do anything without it).
+    * Drop support for Python 3.9 and 3.10.
 
-- New API features
-    * `SpyderPluginV2.get_description` must be a static method now and
-      `SpyderPluginV2.get_icon` a class or static method. This is necessary to
-      display the list of available plugins in Preferences in a more user-friendly
-      way (see PR spyder-ide/spyder#21101).
-    * Generalize the Run plugin to support generic inputs and executors. This allows
-      plugins to declare what kind of inputs (i.e. file, cell or selection) they
-      can execute and how they will display the result.
-    * Add a new plugin called Switcher for the files and symbols switcher.
-    * Declare a proper API for the Projects plugin.
-    * Remove the Breakpoints plugin and add its functionality to the Debugger one.
+- API changes
+    - Editor
+        * Add `add_extension`, `add_panel` and `add_shortcut` methods to register
+  extensions, panels and shortcuts.
+    - Language services
+        * Add the `LanguageServices` plugin (`Plugins.LanguageServices`) with a typed,
+          asynchronous API based on `lsprotocol` (`completion`, `hover`,
+          `document_symbol`, `formatting`, ...). Providers subclass
+          `spyder.plugins.languageservices.api.LanguageServicesProvider` and register
+          through the `spyder.language_services` entry point. New languages are
+          registered with `Language.register`.
+        * The Editor, Outline Explorer and Projects plugins use `LanguageServices`
+          instead of `Completions`.
+        * Deprecate the `Completions` plugin, `SpyderCompletionProvider` and the
+          `spyder.completions` entry point. Third-party providers registered there
+          keep working through an adapter, but they cannot report diagnostics.
 
 For a more complete list of changes, please see our
 [changelog](https://github.com/spyder-ide/spyder/blob/master/changelogs/Spyder-6.md)
 
 You can easily install this release candidate if you use conda by running:
 
-    conda install -c conda-forge/label/spyder_dev -c conda-forge/label/spyder_kernels_rc -c conda-forge spyder=6.0.0rc2
+    conda install -c conda-forge/label/spyder_dev -c conda-forge/label/spyder_kernels_dev -c conda-forge spyder=6.2.0a4
 
 Or you can use pip with this command:
 
     pip install --pre -U spyder
 
-
 Enjoy!
+
 Daniel

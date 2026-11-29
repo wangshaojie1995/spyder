@@ -12,9 +12,10 @@ import os
 import re
 import socket
 import sys
+import textwrap
+import unicodedata
 
 # Third party imports
-from qtpy import PYQT5, PYQT6
 from qtpy.QtCore import Qt, QUrl, Signal, Slot, QPoint
 from qtpy.QtGui import QColor
 from qtpy.QtWidgets import (QActionGroup, QLabel, QLineEdit,
@@ -28,10 +29,14 @@ from spyder.api.widgets.comboboxes import SpyderComboBox
 from spyder.api.widgets.main_widget import PluginMainWidget
 from spyder.api.widgets.mixins import SpyderWidgetMixin
 from spyder.config.base import get_module_source_path
-from spyder.plugins.help.utils.sphinxify import (CSS_PATH, generate_context,
-                                                 loading, usage, warning)
+from spyder.config.manager import CONF
+from spyder.plugins.help.utils.sphinxify import (
+    generate_context,
+    loading,
+    usage,
+    warning,
+)
 from spyder.plugins.help.utils.sphinxthread import SphinxThread
-from spyder.py3compat import to_text_string
 from spyder.utils import programs
 from spyder.utils.image_path_manager import get_image_path
 from spyder.utils.palette import SpyderPalette
@@ -108,7 +113,7 @@ class ObjectComboBox(EditableComboBox):
             qstr = self.currentText()
         if not re.search(r'^[a-zA-Z0-9_\.]*$', str(qstr), 0):
             return False
-        objtxt = to_text_string(qstr)
+        objtxt = str(qstr)
         shell_is_defined = False
         if self.help.get_conf('automatic_import'):
             shell = self.help.internal_shell
@@ -149,18 +154,15 @@ class ObjectComboBox(EditableComboBox):
                     self.valid.emit(False, False)
 
 
-class RichText(QWidget, SpyderWidgetMixin):
+class RichText(SpyderWidgetMixin, QWidget):
     """
     WebView widget with find dialog
     """
     sig_link_clicked = Signal(QUrl)
 
     def __init__(self, parent):
-        if PYQT5 or PYQT6:
-            super().__init__(parent, class_parent=parent)
-        else:
-            QWidget.__init__(self, parent)
-            SpyderWidgetMixin.__init__(self, class_parent=parent)
+        QWidget.__init__(self, parent)
+        SpyderWidgetMixin.__init__(self, class_parent=parent)
 
         from qtpy.QtWebEngineWidgets import QWebEnginePage
         from spyder.widgets.browser import FrameWebView
@@ -283,6 +285,7 @@ class PlainText(QWidget):
 class HelpWidget(PluginMainWidget):
 
     ENABLE_SPINNER = True
+    HELP_URL = "https://docs.spyder-ide.org/current/panes/help"
 
     # Signals
     sig_item_found = Signal()
@@ -304,9 +307,9 @@ class HelpWidget(PluginMainWidget):
         self._last_editor_doc = None
         self._last_console_cb = None
         self._last_editor_cb = None
-        self.css_path = self.get_conf('css_path', CSS_PATH, 'appearance')
+        self.css_path = self.get_conf('css_path', section='appearance')
         self.no_docs = _("No documentation available")
-        self.docstring = True  # TODO: What is this used for?
+        self.docstring = True # Used to tell when to show plain text docstrings
 
         # Widgets
         self._sphinx_thread = SphinxThread(
@@ -337,14 +340,15 @@ class HelpWidget(PluginMainWidget):
 
         # Setup
         self.object_edit.setReadOnly(True)
+        tip = _("Search is disabled when the Help source is the Editor")
+        self.object_edit.setToolTip("\n".join(textwrap.wrap(tip, 50)))
+        self.object_edit.setPlaceholderText(
+            _("Select Console as Source to search")
+        )
         self.object_combo.setMaxCount(self.get_conf('max_history_entries'))
         self.object_combo.setItemText(0, '')
         self.plain_text.set_wrap_mode(self.get_conf('wrap'))
         self.source_combo.addItems([_("Console"), _("Editor")])
-        if (not programs.is_module_installed('rope') and
-                not programs.is_module_installed('jedi', '>=0.11.0')):
-            self.source_combo.hide()
-            self.source_label.hide()
 
         # Layout
         self.stacked_widget = QStackedWidget()
@@ -486,19 +490,9 @@ class HelpWidget(PluginMainWidget):
                 section=HelpWidgetMainToolbarSections.Main,
             )
 
-        self.source_changed()
-        self.switch_to_rich_text()
-        self.show_intro_message()
-
         # Signals
         self.plain_text.sig_custom_context_menu_requested.connect(
             self._show_plain_text_context_menu)
-
-    def _should_display_welcome_page(self):
-        """Determine if the help welcome page should be displayed."""
-        return (self._last_editor_doc is None or
-                self._last_console_cb is None or
-                self._last_editor_cb is None)
 
     @on_conf_change(option='wrap')
     def on_wrap_option_update(self, value):
@@ -520,27 +514,23 @@ class HelpWidget(PluginMainWidget):
     @on_conf_change(option='automatic_import')
     def on_automatic_import_update(self, value):
         self.object_combo.validate_current_text()
-        if self._should_display_welcome_page():
-            self.show_intro_message()
-        else:
+        if CONF.all_observers_notified:
             self.force_refresh()
 
     @on_conf_change(option='rich_mode')
     def on_rich_mode_update(self, value):
         if value:
             # Plain Text OFF / Rich text ON
-            self.docstring = not value
+            self.docstring = False
             self.stacked_widget.setCurrentWidget(self.rich_text)
             self.get_action(HelpWidgetActions.ToggleShowSource).setChecked(
                 False)
         else:
             # Plain Text ON / Rich text OFF
-            self.docstring = value
+            self.docstring = True
             self.stacked_widget.setCurrentWidget(self.plain_text)
 
-        if self._should_display_welcome_page():
-            self.show_intro_message()
-        else:
+        if CONF.all_observers_notified:
             self.force_refresh()
 
     @on_conf_change(option='show_source')
@@ -551,34 +541,11 @@ class HelpWidget(PluginMainWidget):
                 False)
 
         self.docstring = not value
-        if self._should_display_welcome_page():
-            self.show_intro_message()
-        else:
+        if CONF.all_observers_notified:
             self.force_refresh()
 
-    @on_conf_change(section='appearance', option=['selected', 'ui_theme'])
-    def change_color_scheme(self, option, value):
-        if option == 'ui_theme':
-            value = self.get_conf('selected', section='appearance')
-
-        self.set_plain_text_color_scheme(value)
-
     def update_actions(self):
-        for __, action in self.get_actions().items():
-            # IMPORTANT: Since we are defining the main actions in here
-            # and the context is WidgetWithChildrenShortcut we need to
-            # assign the same actions to the children widgets in order
-            # for shortcuts to work
-            for widget in [self.plain_text,
-                           self.rich_text,
-                           self.source_combo,
-                           self.object_combo,
-                           self.object_edit]:
-                if action not in widget.actions():
-                    try:
-                        widget.addAction(action)
-                    except RuntimeError:
-                        pass
+        pass
 
     def get_focus_widget(self):
         self.object_combo.lineEdit().selectAll()
@@ -644,14 +611,18 @@ class HelpWidget(PluginMainWidget):
 
     def source_changed(self):
         """Handle a source (plain/rich) change."""
+        toolbar = self.get_main_toolbar()
+        object_combo_action = toolbar.action_for_widget(self.object_combo)
+        object_edit_action = toolbar.action_for_widget(self.object_edit)
+
         is_console = self.source_is_console()
         if is_console:
-            self.object_combo.show()
-            self.object_edit.hide()
+            object_combo_action.setVisible(True)
+            object_edit_action.setVisible(False)
         else:
             # Editor
-            self.object_combo.hide()
-            self.object_edit.show()
+            object_combo_action.setVisible(False)
+            object_edit_action.setVisible(True)
 
         self.get_action(HelpWidgetActions.ToggleShowSource).setEnabled(
             is_console)
@@ -874,12 +845,13 @@ class HelpWidget(PluginMainWidget):
     def show_tutorial(self):
         """Show the Spyder tutorial."""
         tutorial_path = get_module_source_path('spyder.plugins.help.utils')
+        img_path = os.path.join(tutorial_path, "static", "images")
         tutorial = os.path.join(tutorial_path, 'tutorial.rst')
 
         with open(tutorial, 'r') as fh:
             text = fh.read()
 
-        self.show_rich_text(text, collapse=True)
+        self.show_rich_text(text, collapse=True, img_path=img_path)
 
     def handle_link_clicks(self, url):
         """
@@ -890,7 +862,7 @@ class HelpWidget(PluginMainWidget):
         url: QUrl
             QUrl object containing the link to open.
         """
-        url = to_text_string(url.toString())
+        url = str(url.toString())
         if url == "spy://tutorial":
             self.show_tutorial()
         elif url.startswith('http'):
@@ -941,7 +913,7 @@ class HelpWidget(PluginMainWidget):
         self.switch_to_console_source()
         add_to_combo = True
         if text is None:
-            text = to_text_string(self.object_combo.currentText())
+            text = str(self.object_combo.currentText())
             add_to_combo = False
 
         found = self.show_help(text, ignore_unknown=ignore_unknown)
@@ -984,7 +956,7 @@ class HelpWidget(PluginMainWidget):
 
         self.switch_to_editor_source()
         self._last_editor_doc = help_data
-        self.object_edit.setText(help_data['obj_text'])
+        self.object_edit.setText(help_data['obj_text'] or help_data["name"])
 
         if self.get_conf('rich_mode'):
             self.render_sphinx_doc(help_data)
@@ -1014,7 +986,7 @@ class HelpWidget(PluginMainWidget):
 
         return self.shell
 
-    def render_sphinx_doc(self, help_data, context=None, css_path=CSS_PATH):
+    def render_sphinx_doc(self, help_data, context=None):
         """
         Transform help_data dictionary to HTML and show it.
 
@@ -1024,8 +996,6 @@ class HelpWidget(PluginMainWidget):
             Dictionary with editor introspection information.
         context: dict
             Sphinx context.
-        css_path: str
-            Path to CSS file for styling.
         """
         if isinstance(help_data, dict):
             path = help_data.pop('path', '')
@@ -1055,7 +1025,7 @@ class HelpWidget(PluginMainWidget):
         if shell is None:
             return
 
-        obj_text = to_text_string(obj_text)
+        obj_text = str(obj_text)
 
         if not shell.is_defined(obj_text):
             if (self.get_conf('automatic_import')
@@ -1074,22 +1044,47 @@ class HelpWidget(PluginMainWidget):
         is_code = False
 
         if self.get_conf('rich_mode'):
-            self.render_sphinx_doc(doc, css_path=self.css_path)
+            # Check if the function was declared in the console
+            is_interactive_function = False
+            if doc:
+                documentation = doc.get('docstring', '')
+                note = doc.get('note', '')
+                is_interactive_function = '__main__' in note
+
+            # Get signature from text
+            if is_interactive_function and source_text:
+                normalized_text = unicodedata.normalize("NFKD", source_text)
+                match = re.search(
+                    r'def\s+.*?\)\s*(?:->\s*[^:]+)?\s*:', normalized_text, re.S
+                )
+                args = ''
+
+                if match:
+                    definition = match.group(0)
+                    start = definition.find('(')
+                    args = definition[start:-1]
+
+                doc = {
+                    'name': obj_text,
+                    'argspec': args,
+                    'note': note,
+                    'docstring': documentation
+                }
+
+            self.render_sphinx_doc(doc)
             return doc is not None
         elif self.docstring:
             hlp_text = doc
             if hlp_text is None:
-                hlp_text = source_text
-                if hlp_text is None:
-                    return False
+                hlp_text = self.no_docs
         else:
             hlp_text = source_text
             if hlp_text is None:
-                hlp_text = doc
-                if hlp_text is None:
-                    hlp_text = _("No source code available.")
-                    if ignore_unknown:
-                        return False
+                hlp_text = _(
+                  "No source code available for {obj_text}."
+                ).format(obj_text=obj_text)
+                if ignore_unknown:
+                    return False
             else:
                 is_code = True
 
@@ -1152,7 +1147,7 @@ class HelpWidget(PluginMainWidget):
         """
         history = []
         for index in range(self.object_combo.count()):
-            history.append(to_text_string(self.object_combo.itemText(index)))
+            history.append(str(self.object_combo.itemText(index)))
 
         return history
 

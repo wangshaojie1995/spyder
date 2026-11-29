@@ -22,8 +22,8 @@ from qtpy.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
                             QListWidget, QListWidgetItem, QPushButton,
                             QVBoxLayout, QWidget)
 # Local imports
+from spyder.api.translations import _
 from spyder.api.widgets.dialogs import SpyderDialogButtonBox
-from spyder.config.base import _
 from spyder.utils.encoding import is_text_file
 from spyder.utils.programs import (get_application_icon,
                                    get_installed_applications,
@@ -35,7 +35,7 @@ class InputTextDialog(QDialog):
 
     def __init__(self, parent=None, title='', label=''):
         """Input text dialog with regex validation."""
-        super(InputTextDialog, self).__init__(parent=parent)
+        super().__init__(parent=parent)
         self._reg = None
         self._regex = None
 
@@ -103,7 +103,7 @@ class ApplicationsDialog(QDialog):
 
     def __init__(self, parent=None):
         """Dialog for selection of installed system/user applications."""
-        super(ApplicationsDialog, self).__init__(parent=parent)
+        super().__init__(parent=parent)
 
         # Widgets
         self.label = QLabel()
@@ -285,7 +285,7 @@ class FileAssociationsWidget(QWidget):
 
     def __init__(self, parent=None):
         """Widget to add applications association to file extensions."""
-        super(FileAssociationsWidget, self).__init__(parent=parent)
+        super().__init__(parent=parent)
 
         # Variables
         self._data = {}
@@ -338,8 +338,10 @@ class FileAssociationsWidget(QWidget):
         layout.addWidget(self.label)
         layout.addWidget(self.label_extensions)
         layout.addLayout(layout_extensions)
+        layout.addSpacing(9)
         layout.addWidget(self.label_applications)
         layout.addLayout(layout_applications)
+        layout.addSpacing(9)
 
         self.setLayout(layout)
 
@@ -414,7 +416,7 @@ class FileAssociationsWidget(QWidget):
     def _update_extensions(self):
         """Update extensions list."""
         self.list_extensions.clear()
-        for extension, _ in sorted(self._data.items()):
+        for extension, __ in sorted(self._data.items()):
             self._add_association(extension)
 
         # Select first item

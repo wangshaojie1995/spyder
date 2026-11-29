@@ -22,11 +22,12 @@ from spyder.api.translations import _
 from spyder.plugins.debugger.confpage import DebuggerConfigPage
 from spyder.plugins.debugger.utils.breakpointsmanager import (
     BreakpointsManager, clear_all_breakpoints, clear_breakpoint)
+from spyder.plugins.debugger.panels.debuggerpanel import DebuggerPanel
 from spyder.plugins.debugger.widgets.main_widget import (
     DebuggerBreakpointActions, DebuggerWidget, DebuggerWidgetActions)
 from spyder.plugins.editor.utils.editor import get_file_language
-from spyder.plugins.editor.utils.languages import ALL_LANGUAGES
 from spyder.plugins.ipythonconsole.api import IPythonConsolePyConfiguration
+from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.mainmenu.api import ApplicationMenus, DebugMenuSections
 from spyder.plugins.run.api import (
     RunConfiguration, ExtendedRunExecutionParameters, RunExecutor, run_execute,
@@ -40,14 +41,30 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
     """Debugger plugin."""
 
     NAME = 'debugger'
-    REQUIRES = [Plugins.IPythonConsole, Plugins.Preferences, Plugins.Run]
-    OPTIONAL = [Plugins.Editor, Plugins.MainMenu, Plugins.Toolbar]
+    REQUIRES = [
+        Plugins.IPythonConsole,
+        Plugins.MainMenu,
+        Plugins.Preferences,
+        Plugins.Run,
+        Plugins.Toolbar,
+    ]
+    OPTIONAL = [Plugins.Editor]
     TABIFY = [Plugins.VariableExplorer, Plugins.Help]
     WIDGET_CLASS = DebuggerWidget
     CONF_SECTION = NAME
     CONF_FILE = False
     CONF_WIDGET_CLASS = DebuggerConfigPage
     DISABLE_ACTIONS_WHEN_HIDDEN = False
+
+    def __init__(self, parent, configuration=None):
+        SpyderDockablePlugin.__init__(self, parent, configuration)
+
+        # Combined with ShellConnectPluginMixin and RunExecutor via multiple
+        # inheritance; set up their state here since SpyderDockablePlugin's
+        # __init__ doesn't reach them (and RunExecutor.__init__ would also
+        # re-init the QObject part).
+        ShellConnectPluginMixin.__init__(self)
+        self.setup_run_executor()
 
     # ---- SpyderDockablePlugin API
     # ------------------------------------------------------------------------
@@ -95,6 +112,16 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
             ]
         }
 
+        self.pyw_editor_run_configuration = {
+            'origin': self.NAME,
+            'extension': 'pyw',
+            'contexts': [
+                {'name': 'File'},
+                {'name': 'Cell'},
+                {'name': 'Selection'},
+            ]
+        }
+
         self.executor_configuration = [
             {
                 'input_extension': 'py',
@@ -113,6 +140,14 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
                 'priority': 10
             },
             {
+                'input_extension': 'pyw',
+                'context': {'name': 'File'},
+                'output_formats': [],
+                'configuration_widget': IPythonConfigOptions,
+                'requires_cwd': True,
+                'priority': 10
+            },
+            {
                 'input_extension': 'py',
                 'context': {'name': 'Cell'},
                 'output_formats': [],
@@ -122,6 +157,14 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
             },
             {
                 'input_extension': 'ipy',
+                'context': {'name': 'Cell'},
+                'output_formats': [],
+                'configuration_widget': None,
+                'requires_cwd': True,
+                'priority': 10
+            },
+            {
+                'input_extension': 'pyw',
                 'context': {'name': 'Cell'},
                 'output_formats': [],
                 'configuration_widget': None,
@@ -138,6 +181,14 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
             },
             {
                 'input_extension': 'ipy',
+                'context': {'name': 'Selection'},
+                'output_formats': [],
+                'configuration_widget': None,
+                'requires_cwd': True,
+                'priority': 10
+            },
+            {
+                'input_extension': 'pyw',
                 'context': {'name': 'Selection'},
                 'output_formats': [],
                 'configuration_widget': None,
@@ -196,8 +247,8 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
         run.create_run_in_executor_button(
             RunContext.Selection,
             self.NAME,
-            text=_("Debug selection or current line"),
-            tip=_("Debug selection or current line"),
+            text=_("Debug the current line or selection"),
+            tip=_("Debug the current line or selection"),
             icon=self.create_icon('debug_selection'),
             shortcut_context=self.NAME,
             register_shortcut=True,
@@ -239,7 +290,8 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
 
         for run_config in [
             self.python_editor_run_configuration,
-            self.ipython_editor_run_configuration
+            self.ipython_editor_run_configuration,
+            self.pyw_editor_run_configuration
         ]:
             editor.add_supported_run_configuration(run_config)
 
@@ -260,6 +312,8 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
             # TODO: This should be handled differently?
             editor.get_widget().pythonfile_dependent_actions += [action]
 
+        editor.add_panel(DebuggerPanel)
+
     @on_plugin_teardown(plugin=Plugins.Editor)
     def on_editor_teardown(self):
         editor = self.get_plugin(Plugins.Editor)
@@ -267,7 +321,8 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
 
         for run_config in [
             self.python_editor_run_configuration,
-            self.ipython_editor_run_configuration
+            self.ipython_editor_run_configuration,
+            self.pyw_editor_run_configuration
         ]:
             editor.remove_supported_run_configuration(run_config)
 
@@ -338,6 +393,9 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
     @on_plugin_available(plugin=Plugins.Toolbar)
     def on_toolbar_available(self):
         toolbar = self.get_plugin(Plugins.Toolbar)
+        toolbar.create_application_toolbar(
+            ApplicationToolbars.Debug, _("Debug toolbar")
+        )
 
         for action_id in [
             DebuggerWidgetActions.Next,
@@ -374,6 +432,8 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
                 toolbar_id=ApplicationToolbars.Debug,
             )
 
+        toolbar.remove_application_toolbar(ApplicationToolbars.Debug)
+
     # ---- Private API
     # ------------------------------------------------------------------------
     def _load_pdb_file_in_editor(self, fname, lineno):
@@ -392,18 +452,24 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
             return False
         txt = codeeditor.get_text_with_eol()
         language = get_file_language(codeeditor.filename, txt)
-        return language.lower() in ALL_LANGUAGES["Python"]
+        return (
+            Language.find(name=language)
+            or Language.find(extension=language)
+        ) is Language.PYTHON
 
     def _connect_codeeditor(self, codeeditor):
         """Connect a code editor."""
         codeeditor.breakpoints_manager = BreakpointsManager(codeeditor)
         codeeditor.breakpoints_manager.sig_breakpoints_saved.connect(
-            self.get_widget().sig_breakpoints_saved)
+            self.get_widget().sig_breakpoints_saved
+        )
 
     def _disconnect_codeeditor(self, codeeditor):
-        """Connect a code editor."""
+        """Disconnect a code editor."""
         codeeditor.breakpoints_manager.sig_breakpoints_saved.disconnect(
-            self.get_widget().sig_breakpoints_saved)
+            self.get_widget().sig_breakpoints_saved
+        )
+        codeeditor.breakpoints_manager.debugger_panel.setVisible(False)
         codeeditor.breakpoints_manager = None
 
     @Slot(str)
@@ -504,7 +570,7 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
 
     @Slot()
     def _set_or_clear_breakpoint(self):
-        """Set/Clear breakpoint"""
+        """Toggle breakpoint."""
         codeeditor = self._get_current_editor()
         if codeeditor is None or codeeditor.breakpoints_manager is None:
             return
@@ -512,7 +578,7 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
 
     @Slot()
     def _set_or_edit_conditional_breakpoint(self):
-        """Set/Edit conditional breakpoint"""
+        """Set/edit conditional breakpoint."""
         codeeditor = self._get_current_editor()
         if codeeditor is None or codeeditor.breakpoints_manager is None:
             return
@@ -602,14 +668,9 @@ class Debugger(SpyderDockablePlugin, ShellConnectPluginMixin, RunExecutor):
         if console is None:
             return
 
-        run_input: CellRun = input['run_input']
-        if run_input['copy']:
-            code = run_input['cell']
-            if not code.strip():
-                # Empty cell
-                return
-            console.run_selection("%%debug\n" + code)
-            return
+        # Not supported while debugging because it loses file path and line
+        # number information that the editor needs to draw debugging info.
+        input['run_input']['copy'] = False
 
         exec_params = conf['params']
         params: IPythonConsolePyConfiguration = exec_params['executor_params']

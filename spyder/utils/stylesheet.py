@@ -12,7 +12,6 @@ import os
 import sys
 
 # Third-party imports
-import qdarkstyle
 from qstylizer.parser import parse as parse_stylesheet
 import qstylizer.style
 
@@ -20,9 +19,8 @@ import qstylizer.style
 from spyder.api.config.mixins import SpyderConfigurationAccessor
 from spyder.api.fonts import SpyderFontType, SpyderFontsMixin
 from spyder.api.utils import classproperty
-from spyder.config.gui import is_dark_interface
 from spyder.utils.palette import SpyderPalette
-
+from spyder.utils.theme_manager import THEME_MANAGER
 
 # =============================================================================
 # ---- Constants
@@ -155,11 +153,17 @@ class AppStylesheet(SpyderStyleSheet, SpyderConfigurationAccessor):
 
     def set_stylesheet(self):
         """
-        This takes the stylesheet from QDarkstyle and applies our
+        This takes the stylesheet from the current theme and applies our
         customizations to it.
         """
-        stylesheet = qdarkstyle.load_stylesheet(palette=SpyderPalette)
-        self._stylesheet = parse_stylesheet(stylesheet)
+        # Base string comes from the active theme package
+        theme_stylesheet = THEME_MANAGER.get_current_stylesheet()
+        if not theme_stylesheet:
+            # Theme may not be registered until SpyderPalette is resolved.
+            _ = SpyderPalette
+            theme_stylesheet = THEME_MANAGER.get_current_stylesheet()
+
+        self._stylesheet = parse_stylesheet(theme_stylesheet)
 
         # Add our customizations
         self._customize_stylesheet()
@@ -476,7 +480,9 @@ class BaseTabBarStyleSheet(SpyderStyleSheet):
         )
 
 
-class PanesTabBarStyleSheet(PanesToolbarStyleSheet, BaseTabBarStyleSheet):
+class PanesTabBarStyleSheet(
+    PanesToolbarStyleSheet, BaseTabBarStyleSheet, SpyderConfigurationAccessor
+):
     """Stylesheet for pane tabbars"""
 
     TOP_MARGIN = '12px'
@@ -495,6 +501,13 @@ class PanesTabBarStyleSheet(PanesToolbarStyleSheet, BaseTabBarStyleSheet):
         css.QToolBar.setValues(
             marginLeft='-3px' if WIN else '-1px',
         )
+        
+        # Get if the close tabs button is to the left from Preferences
+        close_btn_option = self.get_conf("tab_close_position", section="main")
+        close_btn_left = (
+            close_btn_option == "left"
+            or (MAC and close_btn_option == "automatic")
+        )
 
         # QTabBar forces the corner widgets to be smaller than they should.
         # be. The added top margin allows the toolbuttons to expand to their
@@ -504,8 +517,8 @@ class PanesTabBarStyleSheet(PanesToolbarStyleSheet, BaseTabBarStyleSheet):
             marginTop=self.TOP_MARGIN,
             paddingTop='4px',
             paddingBottom='4px',
-            paddingLeft='4px' if MAC else '10px',
-            paddingRight='10px' if MAC else '4px'
+            paddingLeft='4px' if close_btn_left else '10px',
+            paddingRight='10px' if close_btn_left else '4px'
         )
 
         if MAC:
@@ -522,7 +535,7 @@ class PanesTabBarStyleSheet(PanesToolbarStyleSheet, BaseTabBarStyleSheet):
         else:
             # Remove spurious pixel to the left
             css.QTabBar.setValues(
-                marginLeft='-3px' if WIN else '-1px'
+                marginLeft='-3px' if WIN else ("0px" if MAC else '-4px')
             )
 
         # Fix minor visual glitch when hovering tabs
@@ -530,16 +543,16 @@ class PanesTabBarStyleSheet(PanesToolbarStyleSheet, BaseTabBarStyleSheet):
         css['QTabBar::tab:hover'].setValues(
             paddingTop='3px',
             paddingBottom='3px',
-            paddingLeft='3px' if MAC else '9px',
-            paddingRight='9px' if MAC else '3px'
+            paddingLeft='3px' if close_btn_left else '9px',
+            paddingRight='9px' if close_btn_left else '3px'
         )
 
         for state in ['selected', 'selected:hover']:
             css[f'QTabBar::tab:{state}'].setValues(
                 paddingTop='4px',
                 paddingBottom='3px',
-                paddingLeft='4px' if MAC else '10px',
-                paddingRight='10px' if MAC else '4px'
+                paddingLeft='4px' if close_btn_left else '10px',
+                paddingRight='10px' if close_btn_left else '4px'
             )
 
         # Remove border between selected tab and pane below
@@ -562,11 +575,10 @@ class PanesTabBarStyleSheet(PanesToolbarStyleSheet, BaseTabBarStyleSheet):
             marginTop=self.TOP_MARGIN,
         )
 
-        # Make scroll button icons smaller on Windows and Mac
-        if WIN or MAC:
-            css[f'QTabBar{self.OBJECT_NAME} QToolButton'].setValues(
-                padding=f'{5 if WIN else 7}px',
-            )
+        # Make scroll button icons smaller
+        css[f'QTabBar{self.OBJECT_NAME} QToolButton'].setValues(
+            padding='7px',
+        )
 
 
 class BaseDockTabBarStyleSheet(BaseTabBarStyleSheet):
@@ -594,8 +606,9 @@ class BaseDockTabBarStyleSheet(BaseTabBarStyleSheet):
         # Style for selected tabs
         css['QTabBar::tab:selected'].setValues(
             color=(
-                SpyderPalette.COLOR_TEXT_1 if is_dark_interface() else
-                SpyderPalette.COLOR_BACKGROUND_1
+                SpyderPalette.COLOR_TEXT_1
+                if THEME_MANAGER.is_dark_interface()
+                else SpyderPalette.COLOR_BACKGROUND_1
             ),
             backgroundColor=SpyderPalette.SPECIAL_TABS_SELECTED,
         )
@@ -733,7 +746,9 @@ class PreferencesTabBarStyleSheet(SpecialTabBarStyleSheet, SpyderFontsMixin):
         # Remove border and add padding for content inside tabs
         css['QTabWidget::pane'].setValues(
             border='0px',
-            padding=f'{AppStyle.InnerContentPadding}px',
+            paddingTop=f'{AppStyle.InnerContentPadding}px',
+            paddingLeft=f'{3 * AppStyle.MarginSize}px',
+            paddingRight=f'{3 * AppStyle.MarginSize}px',
         )
 
 

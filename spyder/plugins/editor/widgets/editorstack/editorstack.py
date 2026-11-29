@@ -12,19 +12,21 @@
 # pylint: disable=R0201
 
 # Standard library imports
+from __future__ import annotations
+from collections.abc import Callable
 import functools
 import logging
 import os
 import os.path as osp
+from pathlib import Path
 import sys
 import unicodedata
 
 # Third party imports
 import qstylizer.style
-from qtpy import PYQT5, PYQT6
 from qtpy.compat import getsavefilename
 from qtpy.QtCore import QFileInfo, Qt, QTimer, Signal, Slot
-from qtpy.QtGui import QTextCursor
+from qtpy.QtGui import QFontMetrics, QKeySequence, QTextCursor
 from qtpy.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
                             QMessageBox, QVBoxLayout, QWidget, QSizePolicy,
                             QToolBar, QToolButton)
@@ -33,16 +35,24 @@ from spyder_kernels.utils.pythonenv import is_conda_env
 # Local imports
 from spyder.api.config.decorators import on_conf_change
 from spyder.api.plugins import Plugins
+from spyder.api.translations import _
+from spyder.api.widgets import PluginMainWidgetActions
 from spyder.api.widgets.mixins import SpyderWidgetMixin
-from spyder.config.base import _, running_under_pytest
-from spyder.config.gui import is_dark_interface
+from spyder.config.base import running_under_pytest
 from spyder.config.utils import (
     get_edit_filetypes, get_edit_filters, get_filter, is_kde_desktop
 )
-from spyder.plugins.editor.api.panel import Panel
+from spyder.plugins.application.api import ApplicationActions
+from spyder.plugins.editor.api.actions import EditorWidgetActions
+from spyder.plugins.editor.api.editorextension import EditorExtension
+from spyder.plugins.editor.api.panel import Panel, PanelPosition
 from spyder.plugins.editor.utils.autosave import AutosaveForStack
 from spyder.plugins.editor.utils.editor import get_file_language
-from spyder.plugins.editor.widgets import codeeditor
+from spyder.plugins.editor.utils.rich_text import (
+    selection_to_html,
+    selection_to_rtf,
+)
+from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 from spyder.plugins.editor.widgets.editorstack.helpers import (
     ThreadManager, FileInfo, StackHistory)
 from spyder.plugins.editor.widgets.tabswitcher import TabSwitcherWidget
@@ -52,8 +62,7 @@ from spyder.plugins.explorer.widgets.utils import fixpath
 from spyder.plugins.outlineexplorer.editor import OutlineExplorerProxyEditor
 from spyder.plugins.outlineexplorer.api import cell_name
 from spyder.plugins.switcher.api import SwitcherActions
-from spyder.py3compat import to_text_string
-from spyder.utils import encoding, sourcecode, syntaxhighlighters
+from spyder.utils import encoding, sourcecode
 from spyder.utils.misc import getcwd_or_home
 from spyder.utils.palette import SpyderPalette
 from spyder.utils.qthelpers import mimedata2url, create_waitspinner
@@ -67,6 +76,7 @@ class EditorStackActions:
     CopyAbsolutePath = "copy_absolute_path_action"
     CopyRelativePath = "copy_relative_path_action"
     CloseAllRight = "close_all_rigth_action"
+    CloseAllLeft = "close_all_left_action"
     CloseAllButThis = "close_all_but_this_action"
     SortTabs = "sort_tabs_action"
     ShowInExternalFileExplorer = "show in external file explorer"
@@ -90,11 +100,12 @@ class EditorStackMenuSections:
     SwitcherSection = "switcher_path_section"
     CloseOrderSection = "close_order_section"
     SplitCloseSection = "split_close_section"
+    SwitchTabsSection = "switch_tabs_section"
     WindowSection = "window_section"
-    NewWindowCloseSection = "new_window_and_close_section"
+    MainWidgetSection = "main_widget_section"
 
 
-class EditorStack(QWidget, SpyderWidgetMixin):
+class EditorStack(SpyderWidgetMixin, QWidget):
 
     # This is necessary for the EditorStack tests to run independently of the
     # Editor plugin.
@@ -106,7 +117,6 @@ class EditorStack(QWidget, SpyderWidgetMixin):
     encoding_changed = Signal(str)
     sig_editor_cursor_position_changed = Signal(int, int)
     sig_refresh_eol_chars = Signal(str)
-    sig_refresh_formatting = Signal(bool)
     starting_long_process = Signal(str)
     ending_long_process = Signal(str)
     redirect_stdio = Signal(bool)
@@ -123,7 +133,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
     todo_results_changed = Signal()
     sig_update_code_analysis_actions = Signal()
     refresh_file_dependent_actions = Signal()
-    refresh_save_all_action = Signal()
+    refresh_save_actions = Signal()
     text_changed_at = Signal(str, tuple)
     current_file_changed = Signal(str, int, int, int)
     plugin_load = Signal((str,), ())
@@ -131,19 +141,27 @@ class EditorStack(QWidget, SpyderWidgetMixin):
     sig_split_vertically = Signal()
     sig_split_horizontally = Signal()
     sig_new_file = Signal((str,), ())
-    sig_save_as = Signal()
     sig_prev_edit_pos = Signal()
     sig_prev_cursor = Signal()
     sig_next_cursor = Signal()
     sig_prev_warning = Signal()
     sig_next_warning = Signal()
     sig_go_to_definition = Signal(str, int, int)
-    sig_perform_completion_request = Signal(str, str, dict)
     sig_save_bookmark = Signal(int)
     sig_load_bookmark = Signal(int)
     sig_save_bookmarks = Signal(str, str)
-    sig_trigger_run_action = Signal(str)
-    sig_trigger_debugger_action = Signal(str)
+
+    sig_trigger_action = Signal(str, str)
+    """
+    This signal is emitted to request that an action be triggered.
+
+    Parameters
+    ----------
+    id: str
+        The id of the action.
+    plugin: str
+        The plugin in which the action is registered.
+    """
 
     sig_open_last_closed = Signal()
     """
@@ -207,11 +225,8 @@ class EditorStack(QWidget, SpyderWidgetMixin):
     """
 
     def __init__(self, parent, actions, use_switcher=True):
-        if PYQT5 or PYQT6:
-            super().__init__(parent, class_parent=parent)
-        else:
-            QWidget.__init__(self, parent)
-            SpyderWidgetMixin.__init__(self, class_parent=parent)
+        QWidget.__init__(self, parent)
+        SpyderWidgetMixin.__init__(self, class_parent=parent)
 
         self.setAttribute(Qt.WA_DeleteOnClose)
 
@@ -234,14 +249,11 @@ class EditorStack(QWidget, SpyderWidgetMixin):
 
         self.stack_history = StackHistory(self)
 
-        # External panels
-        self.external_panels = []
-
         self.setup_editorstack(parent, layout)
 
         self.find_widget = None
 
-        self.data = []
+        self.data: list[FileInfo] = []
 
         # Actions
         self.switcher_action = None
@@ -268,16 +280,36 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             triggered=self.close_all_right,
             register_action=False
         )
+        self.close_left = self.create_action(
+            EditorStackActions.CloseAllLeft,
+            text=_("Close all to the left"),
+            triggered=self.close_all_left,
+            register_action=False
+        )
         self.close_all_but_this = self.create_action(
             EditorStackActions.CloseAllButThis,
             text=_("Close all but this"),
-            triggered=self.close_all_but_this,
+            triggered=self.on_close_all_but_this,
             register_action=False
         )
         self.sort_tabs = self.create_action(
             EditorStackActions.SortTabs,
             text=_("Sort tabs alphabetically"),
             triggered=self.sort_file_tabs_alphabetically,
+            register_action=False
+        )
+        self.next_tab_action = self.create_action(
+            PluginMainWidgetActions.GoToNextTab,
+            text=_("Go to next tab"),
+            icon=self.create_icon("next_wng"),
+            triggered=lambda: self.tabs.tab_navigate(1),
+            register_action=False
+        )
+        self.previous_tab_action = self.create_action(
+            PluginMainWidgetActions.GoToPreviousTab,
+            text=_("Go to previous tab"),
+            icon=self.create_icon("prev_wng"),
+            triggered=lambda: self.tabs.tab_navigate(-1),
             register_action=False
         )
 
@@ -293,6 +325,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             register_shortcut=True,
             register_action=False
         )
+
         self.new_window_action = None
         if parent is not None:
             self.new_window_action = self.create_action(
@@ -303,12 +336,18 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                 triggered=parent.main_widget.create_new_window,
                 register_action=False
             )
+
+        # This action is not available in many tests, so we try to grab it here
+        # and use its reference later.
+        try:
+            self.formatting_action = self.get_action(
+                EditorWidgetActions.FormatCode
+            )
+        except KeyError:
+            self.formatting_action = None
+
         self._given_actions = actions
         self.outlineexplorer = None
-        self.new_action = None
-        self.open_action = None
-        self.save_action = None
-        self.revert_action = None
         self.tempfile_path = None
         self.title = _("Editor")
         self.todolist_enabled = True
@@ -331,6 +370,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         self.tabmode_enabled = False
         self.stripmode_enabled = False
         self.intelligent_backspace_enabled = True
+        self.language_services = None
         self.automatic_completions_enabled = True
         self.automatic_completion_chars = 3
         self.automatic_completion_ms = 300
@@ -340,7 +380,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         self.format_on_save = False
         self.code_snippets_enabled = True
         self.code_folding_enabled = True
-        self.underline_errors_enabled = False
+        self.underline_errors_enabled = True
         self.highlight_current_line_enabled = False
         self.highlight_current_cell_enabled = False
         self.occurrence_highlighting_enabled = True
@@ -355,12 +395,19 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         self.create_new_file_if_empty = True
         self.indent_guides = False
         self.__file_status_flag = False
+        self.mouse_shortcuts = {
+            'jump_to_position': 'Alt',
+            'goto_definition': 'Ctrl',
+            'add_remove_cursor': 'Ctrl+Alt',
+            'column_cursor': 'Ctrl+Alt+Shift'
+        }
 
-        # Set default color scheme
-        color_scheme = 'spyder/dark' if is_dark_interface() else 'spyder'
-        if color_scheme not in syntaxhighlighters.COLOR_SCHEME_NAMES:
-            color_scheme = syntaxhighlighters.COLOR_SCHEME_NAMES[0]
-        self.color_scheme = color_scheme
+        # Get color scheme from config
+        self.color_scheme = self.get_conf(
+            "selected",
+            default="spyder_themes.spyder/dark",
+            section="appearance",
+        )
 
         # Real-time code analysis
         self.analysis_timer = QTimer(self)
@@ -403,14 +450,14 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         try:
             show_in_external_file_explorer(fnames)
         except FileNotFoundError as error:
-            file = str(error).split("'")[1]
-            if "xdg-open" in file:
-                msg_title = _("Warning")
+            if "xdg-open" in str(error):
+                msg_title = _("Error")
                 msg = _("Spyder can't show this file in the external file "
                         "explorer because the <tt>xdg-utils</tt> package is "
                         "not available on your system.")
-                QMessageBox.information(self, msg_title, msg,
-                                        QMessageBox.Ok)
+                QMessageBox.critical(
+                    self, msg_title, msg, QMessageBox.Ok
+                )
 
     def copy_absolute_path(self):
         """Copy current filename absolute path to the clipboard."""
@@ -438,7 +485,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
 
             rel_path = osp.relpath(
                 self.get_current_filename(), base_path
-            ).replace(os.sep, "/")
+            )
 
             QApplication.clipboard().setText(rel_path)
 
@@ -454,13 +501,6 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             ('Go to next file', self.tab_navigation_mru),
             ('Cycle to previous file', lambda: self.tabs.tab_navigate(-1)),
             ('Cycle to next file', lambda: self.tabs.tab_navigate(1)),
-            ('New file', self.sig_new_file[()]),
-            ('Open file', self.plugin_load[()]),
-            ('Open last closed', self.sig_open_last_closed),
-            ('Save file', self.save),
-            ('Save all', self.save_all),
-            ('Save As', self.sig_save_as),
-            ('Close all', self.close_all_files),
             ("Last edit location", self.sig_prev_edit_pos),
             ("Previous cursor position", self.sig_prev_cursor),
             ("Next cursor position", self.sig_next_cursor),
@@ -468,8 +508,6 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             ("zoom in 2", self.zoom_in),
             ("zoom out", self.zoom_out),
             ("zoom reset", self.zoom_reset),
-            ("close file 1", self.close_file),
-            ("close file 2", self.close_file),
             ("go to next cell", self.advance_cell),
             ("go to previous cell", lambda: self.advance_cell(reverse=True)),
             ("Previous warning", self.sig_prev_warning),
@@ -481,10 +519,29 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                 "show in external file explorer",
                 self.show_in_external_file_explorer,
             ),
+            (
+                "wrap lines",
+                functools.partial(
+                    self.sig_trigger_action.emit,
+                    EditorWidgetActions.WrapLines,
+                    Plugins.Editor,
+                ),
+            ),
         )
 
         for name, callback in shortcuts:
             self.register_shortcut_for_widget(name=name, triggered=callback)
+
+        self.register_shortcut_for_widget(
+            name=PluginMainWidgetActions.GoToNextTab,
+            triggered=lambda: self.tabs.tab_navigate(1),
+            context="main",
+        )
+        self.register_shortcut_for_widget(
+            name=PluginMainWidgetActions.GoToPreviousTab,
+            triggered=lambda: self.tabs.tab_navigate(-1),
+            context="main",
+        )
 
         # Register shortcuts for run actions
         for action_id in [
@@ -500,8 +557,9 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             self.register_shortcut_for_widget(
                 name=action_id,
                 triggered=functools.partial(
-                    self.sig_trigger_run_action.emit,
+                    self.sig_trigger_action.emit,
                     action_id,
+                    Plugins.Run
                 ),
             )
 
@@ -513,10 +571,40 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             self.register_shortcut_for_widget(
                 name=action_id,
                 triggered=functools.partial(
-                    self.sig_trigger_debugger_action.emit,
+                    self.sig_trigger_action.emit,
                     action_id,
+                    Plugins.Debugger
                 ),
                 context=Plugins.Debugger,
+            )
+
+        # Register shortcuts for file actions defined in the Application plugin
+        for shortcut_name in [
+            "New file",
+            "Open file",
+            "Open last closed",
+            "Save file",
+            "Save all",
+            "Save as",
+            "Close file 1",
+            "Close file 2",
+            "Close all"
+        ]:
+            # The shortcut has the same name as the action, except for
+            # "Close file" which has two shortcuts associated to it
+            if shortcut_name.startswith('Close file'):
+                action_id = 'Close file'
+            else:
+                action_id = shortcut_name
+
+            self.register_shortcut_for_widget(
+                name=shortcut_name,
+                triggered=functools.partial(
+                    self.sig_trigger_action.emit,
+                    action_id,
+                    Plugins.Application
+                ),
+                context='main',
             )
 
     def update_switcher_actions(self, switcher_available):
@@ -617,11 +705,22 @@ class EditorStack(QWidget, SpyderWidgetMixin):
     @Slot()
     def update_fname_label(self):
         """Update file name label."""
-        filename = to_text_string(self.get_current_filename())
+        filename = str(self.get_current_filename())
         if len(filename) > 100:
-            shorten_filename = u'...' + filename[-100:]
+            metrics = QFontMetrics(
+                self.default_font
+                if self.default_font is not None
+                else self.font()
+            )
+            max_width = 100 * metrics.width('W')
+            elided_filename = metrics.elidedText(
+                filename, Qt.ElideMiddle, max_width
+            )
+            shorten_filename = elided_filename
+            self.fname_label.setToolTip(filename)
         else:
             shorten_filename = filename
+            self.fname_label.setToolTip("")
         self.fname_label.setText(shorten_filename)
 
     def add_corner_widgets_to_tabbar(self, widgets):
@@ -659,9 +758,17 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         fname = other_finfo.filename
         enc = other_finfo.encoding
         new = other_finfo.newly_created
-        finfo = self.create_new_editor(fname, enc, "",
-                                       set_current=set_current, new=new,
-                                       cloned_from=other_finfo.editor)
+        finfo = self.create_new_editor(
+            fname,
+            enc,
+            "",
+            set_current=set_current,
+            new=new,
+            cloned_from=other_finfo.editor,
+            extensions=other_finfo.editor.external_extensions,
+            panels=other_finfo.editor.external_panels,
+            shortcuts=other_finfo.editor.external_shortcuts,
+        )
         finfo.set_todo_results(other_finfo.todo_results)
         return finfo.editor
 
@@ -736,28 +843,23 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         self.send_to_help(name, help_text, force=True)
 
     # ---- Editor Widget Settings
+    @on_conf_change(
+        option=("providers", "pylsp", "values", "pyflakes"),
+        section='language_services',
+    )
+    def on_pyflakes_enabled_change(self, value):
+        if self.data:
+            for finfo in self.data:
+                if finfo.editor.is_python_like():
+                    finfo.editor.pyflakes_linting_enabled = value
+
     @on_conf_change(section='help', option='connect/editor')
     def on_help_connection_change(self, value):
         self.set_help_enabled(value)
 
-    @on_conf_change(section='appearance', option=['selected', 'ui_theme'])
-    def on_color_scheme_change(self, option, value):
-        if option == 'ui_theme':
-            value = self.get_conf('selected', section='appearance')
-
-        logger.debug(f"Set color scheme to {value}")
-        self.set_color_scheme(value)
-
     def set_closable(self, state):
         """Parent widget must handle the closable state"""
         self.is_closable = state
-
-    def set_io_actions(self, new_action, open_action,
-                       save_action, revert_action):
-        self.new_action = new_action
-        self.open_action = open_action
-        self.save_action = save_action
-        self.revert_action = revert_action
 
     def set_find_widget(self, find_widget):
         self.find_widget = find_widget
@@ -782,6 +884,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
     def __update_editor_margins(self, editor):
         editor.linenumberarea.setup_margins(
             linenumbers=self.linenumbers_enabled, markers=self.has_markers())
+        editor.scrollflagarea.set_todo_enabled(self.has_markers())
 
     def has_markers(self):
         """Return True if this editorstack has a marker margin for TODOs or
@@ -828,9 +931,9 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                 finfo.editor.edge_line.set_enabled(state)
 
     @on_conf_change(
-        option=('provider_configuration', 'lsp', 'values',
-                'pycodestyle/max_line_length'),
-        section='completions'
+        option=('providers', 'pylsp', 'values',
+                'flake8/max_line_length'),
+        section='language_services'
     )
     def set_edgeline_columns(self, columns):
         logger.debug(f"Set edge line columns to {columns}")
@@ -948,7 +1051,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             for finfo in self.data:
                 finfo.editor.toggle_intelligent_backspace(state)
 
-    @on_conf_change(option='enable_code_snippets', section='completions')
+    @on_conf_change(option='enable_code_snippets', section='language_services')
     def set_code_snippets_enabled(self, state):
         logger.debug(f"Set code snippets to {state}")
         self.code_snippets_enabled = state
@@ -996,9 +1099,9 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                 finfo.editor.set_completions_hint_after_ms(ms)
 
     @on_conf_change(
-        option=('provider_configuration', 'lsp', 'values',
+        option=('providers', 'pylsp', 'values',
                 'enable_hover_hints'),
-        section='completions'
+        section='language_services'
     )
     def set_hover_hints_enabled(self, state):
         logger.debug(f"Set hover hints to {state}")
@@ -1008,8 +1111,8 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                 finfo.editor.toggle_hover_hints(state)
 
     @on_conf_change(
-        option=('provider_configuration', 'lsp', 'values', 'format_on_save'),
-        section='completions'
+        option=('providers', 'pylsp', 'values', 'format_on_save'),
+        section='language_services'
     )
     def set_format_on_save(self, state):
         logger.debug(f"Set format on save to {state}")
@@ -1096,6 +1199,13 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             for finfo in self.data:
                 finfo.editor.toggle_multi_cursor(state)
 
+    @on_conf_change(option='mouse_shortcuts')
+    def set_mouse_shortcuts(self, state):
+        self.mouse_shortcuts = state
+        if self.data:
+            for finfo in self.data:
+                finfo.editor.set_mouse_shortcuts(state)
+
     def set_current_project_path(self, root_path=None):
         """
         Set the current active project root path.
@@ -1130,6 +1240,10 @@ class EditorStack(QWidget, SpyderWidgetMixin):
     def set_tabbar_visible(self, state):
         self.tabs.tabBar().setVisible(state)
 
+    @on_conf_change(option='show_filename_toolbar')
+    def set_toptoolbar_visible(self, state):
+        self.top_toolbar.setVisible(state)
+
     def remove_from_data(self, index):
         self.tabs.blockSignals(True)
         self.tabs.removeTab(index)
@@ -1149,6 +1263,8 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         files_path_list = [finfo.filename for finfo in self.data]
         fname = self.data[index].filename
         fname = sourcecode.disambiguate_fname(files_path_list, fname)
+        if len(fname) > 40:
+            fname = fname[:18] + "..." + fname[-18:]
         return self.__modified_readonly_title(fname,
                                               is_modified, is_readonly)
 
@@ -1159,7 +1275,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                                               is_modified, is_readonly)
         if self.tempfile_path is not None\
            and filename == encoding.to_unicode_from_fs(self.tempfile_path):
-            temp_file_str = to_text_string(_("Temporary file"))
+            temp_file_str = str(_("Temporary file"))
             return text % (temp_file_str, self.tempfile_path)
         else:
             return text % (osp.basename(filename), osp.dirname(filename))
@@ -1203,14 +1319,13 @@ class EditorStack(QWidget, SpyderWidgetMixin):
 
         # Set new filename
         finfo.filename = new_filename
-        finfo.editor.filename = new_filename
 
         # File type has changed!
         original_ext = osp.splitext(original_filename)[1]
         new_ext = osp.splitext(new_filename)[1]
         if original_ext != new_ext:
             # Set file language and re-run highlighter
-            txt = to_text_string(finfo.editor.get_text_with_eol())
+            txt = str(finfo.editor.get_text_with_eol())
             language = get_file_language(new_filename, txt)
             finfo.editor.set_language(language, new_filename)
             finfo.editor.run_pygments_highlighter()
@@ -1219,7 +1334,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             # need to emit sig_open_file to see if we can start a
             # language server for it.
             options = {
-                'language': language,
+                'language': finfo.editor.language,
                 'filename': new_filename,
                 'codeeditor': finfo.editor
             }
@@ -1235,7 +1350,6 @@ class EditorStack(QWidget, SpyderWidgetMixin):
 
         set_new_index = index == self.get_stack_index()
         current_fname = self.get_current_filename()
-        finfo.editor.filename = new_filename
         new_index = self.data.index(finfo)
         self.__repopulate_stack()
         if set_new_index:
@@ -1289,6 +1403,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             # close and order section
             close_order_actions = [
                 self.close_right,
+                self.close_left,
                 self.close_all_but_this,
                 self.sort_tabs
             ]
@@ -1298,10 +1413,31 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                     section=EditorStackMenuSections.CloseOrderSection
                 )
         else:
-            actions = (self.new_action, self.open_action)
             self.setFocus()  # --> Editor.__get_focus_editortabwidget
-            for menu_action in actions:
+            new_action = self.get_action(
+                ApplicationActions.NewFile,
+                plugin=Plugins.Application
+            )
+            open_action = self.get_action(
+                ApplicationActions.OpenFile,
+                plugin=Plugins.Application
+            )
+            for menu_action in (new_action, open_action):
                 self.menu.add_action(menu_action)
+
+        for window_action in self.__get_window_actions():
+            self.menu.add_action(
+                window_action, section=EditorStackMenuSections.WindowSection
+            )
+
+        if self.data:
+            for action in [self.next_tab_action, self.previous_tab_action]:
+                keystr = self.get_shortcut(action.name, context="main")
+                action.setShortcut(QKeySequence(keystr))
+                self.menu.add_action(
+                    action,
+                    section=EditorStackMenuSections.SwitchTabsSection
+                )
 
         for split_actions in self.__get_split_actions():
             self.menu.add_action(
@@ -1309,18 +1445,15 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                 section=EditorStackMenuSections.SplitCloseSection
             )
 
-        for window_actions in self.__get_window_actions():
-            self.menu.add_action(
-                window_actions, section=EditorStackMenuSections.WindowSection
-            )
-
-        for new_window_and_close_action in (
-            self.__get_new_window_and_close_actions()
-        ):
-            self.menu.add_action(
-                new_window_and_close_action,
-                section=EditorStackMenuSections.NewWindowCloseSection
-            )
+        # These actions need to *only* be visible in the main editorstack to
+        # avoid confusions when closing a split stack in the main or new
+        # windows.
+        if not (self.is_closable or self.new_window):
+            for main_widget_action in self.__get_main_widget_actions():
+                self.menu.add_action(
+                    main_widget_action,
+                    section=EditorStackMenuSections.MainWidgetSection
+                )
 
         self.menu.render()
 
@@ -1368,6 +1501,8 @@ class EditorStack(QWidget, SpyderWidgetMixin):
     # ---- Window actions
     def __get_window_actions(self):
         actions = []
+        if self.new_window_action:
+            actions += [self.new_window_action]
 
         if self.new_window:
             window = self.window()
@@ -1379,14 +1514,12 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                 register_action=False
             )
 
-            if self.new_window_action:
-                actions += [self.new_window_action]
             actions += [close_window_action]
 
         return actions
 
     # ---- New window and close/docking/undocking actions
-    def __get_new_window_and_close_actions(self):
+    def __get_main_widget_actions(self):
         actions = []
         if self.parent() is not None:
             main_widget = self.get_main_widget()
@@ -1397,9 +1530,8 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             if main_widget.windowwidget is not None:
                 actions += [main_widget.dock_action]
             else:
-                if self.new_window_action:
-                    actions += [self.new_window_action]
-                actions += [
+                actions += [                    
+                    main_widget.help_action,
                     main_widget.lock_unlock_action,
                     main_widget.undock_action,
                     main_widget.close_action
@@ -1420,7 +1552,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         self.horsplit_action.setEnabled(state)
         self.versplit_action.setEnabled(state)
 
-    # ------ Accessors
+    # ---- Accessors
     def get_current_filename(self):
         if self.data:
             return self.data[self.get_stack_index()].filename
@@ -1580,14 +1712,15 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             editor.notify_close()
             editor.setParent(None)
             editor.completion_widget.setParent(None)
-            # TODO: Check move of this logic to be part of SpyderMenu itself/be
-            # able to call a method to do this unregistration
-            editor.menu.MENUS.remove((editor, None, editor.menu))
-            editor.menu.setParent(None)
-            editor.readonly_menu.MENUS.remove(
-                (editor, None, editor.readonly_menu)
-            )
-            editor.readonly_menu.setParent(None)
+
+            # Explicitly schedule the C++ objects for deletion. This is
+            # necessary on PySide because signal connections there hold
+            # strong, GC-invisible references to lambda/closure slots, so
+            # these widgets would otherwise never be garbage-collected, i.e.
+            # leak, because the C++ side is only destroyed with the Python
+            # wrapper.
+            editor.deleteLater()
+            editor.completion_widget.deleteLater()
 
             # We pass self object ID as a QString, because otherwise it would
             # depend on the platform: long for 64bit, int for 32bit. Replacing
@@ -1630,37 +1763,49 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         self.__modify_stack_title()
         return is_ok
 
-    def register_completion_capabilities(self, capabilities, language):
-        """
-        Register completion server capabilities across all editors.
+    def set_language_services(self, plugin):
+        """Set the LanguageServices plugin used by the editors."""
+        self.language_services = plugin
+        for finfo in self.data:
+            finfo.editor.language_services = plugin
+
+    def editors_for_language(self, language):
+        """Editors whose language is ``language``.
 
         Parameters
         ----------
-        capabilities: dict
-            Capabilities supported by a language server.
-        language: str
-            Programming language for the language server (it has to be
-            in small caps).
+        language: spyder.plugins.languageservices.api.languages.Language
         """
-        for index in range(self.get_stack_count()):
-            editor = self.tabs.widget(index)
-            if editor.language.lower() == language:
-                editor.register_completion_capabilities(capabilities)
+        name = language.name.lower()
+        return [
+            self.tabs.widget(index)
+            for index in range(self.get_stack_count())
+            if self.tabs.widget(index).language.lower() == name
+        ]
+
+    def register_completion_capabilities(self, language, capabilities):
+        """
+        Register language server capabilities across all editors.
+
+        Parameters
+        ----------
+        language: spyder.plugins.languageservices.api.languages.Language
+        capabilities: lsprotocol.types.ServerCapabilities | None
+            Merged capabilities of the providers serving ``language``.
+        """
+        for editor in self.editors_for_language(language):
+            editor.register_completion_capabilities(capabilities)
 
     def start_completion_services(self, language):
         """Notify language server availability to code editors."""
-        for index in range(self.get_stack_count()):
-            editor = self.tabs.widget(index)
-            if editor.language.lower() == language:
-                editor.start_completion_services()
+        for editor in self.editors_for_language(language):
+            editor.start_completion_services()
 
     def stop_completion_services(self, language):
         """Notify language server unavailability to code editors."""
         try:
-            for index in range(self.get_stack_count()):
-                editor = self.tabs.widget(index)
-                if editor.language.lower() == language:
-                    editor.stop_completion_services()
+            for editor in self.editors_for_language(language):
+                editor.stop_completion_services()
         except RuntimeError:
             pass
 
@@ -1676,23 +1821,29 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         for __ in range(num, n - 1):
             self.close_file(num + 1)
 
-    def close_all_but_this(self):
+    def close_all_left(self):
+        """Close all files opened to the left."""
+        n = self.get_stack_index()
+        for __ in range(n):
+            self.close_file(0)
+
+    def on_close_all_but_this(self):
         """Close all files but the current one"""
         self.close_all_right()
-        for __ in range(0, self.get_stack_count() - 1):
+        for __ in range(self.get_stack_count() - 1):
             self.close_file(0)
 
     def sort_file_tabs_alphabetically(self):
         """Sort open tabs alphabetically."""
         while self.sorted() is False:
-            for i in range(0, self.tabs.tabBar().count()):
+            for i in range(self.tabs.tabBar().count()):
                 if (self.tabs.tabBar().tabText(i) >
                         self.tabs.tabBar().tabText(i + 1)):
                     self.tabs.tabBar().moveTab(i, i + 1)
 
     def sorted(self):
         """Utility function for sort_file_tabs_alphabetically()."""
-        for i in range(0, self.tabs.tabBar().count() - 1):
+        for i in range(self.tabs.tabBar().count() - 1):
             if (self.tabs.tabBar().tabText(i) >
                     self.tabs.tabBar().tabText(i + 1)):
                 return False
@@ -1815,7 +1966,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         Returns:
             int: computed hash.
         """
-        txt = to_text_string(fileinfo.editor.get_text_with_eol())
+        txt = str(fileinfo.editor.get_text_with_eol())
         return hash(txt)
 
     def _write_to_file(self, fileinfo, filename):
@@ -1828,7 +1979,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         This is a low-level function that only saves the text to file in the
         correct encoding without doing any error handling.
         """
-        txt = to_text_string(fileinfo.editor.get_text_with_eol())
+        txt = str(fileinfo.editor.get_text_with_eol())
         fileinfo.encoding = encoding.write(txt, filename, fileinfo.encoding)
 
     def save(self, index=None, force=False, save_new_files=True):
@@ -1855,13 +2006,20 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             index = self.get_stack_index()
 
         finfo = self.data[index]
-        if not (finfo.editor.document().isModified() or
-                finfo.newly_created) and not force:
+        if (
+            not (finfo.editor.document().isModified() or finfo.newly_created)
+            and not force
+        ):
             return True
+
+        # Reject inline completions before proceeding
+        finfo.editor.reject_inline_completions()
+
         if not osp.isfile(finfo.filename) and not force:
             # File has not been saved yet
             if save_new_files:
                 return self.save_as(index=index)
+
             # The file doesn't need to be saved
             return True
 
@@ -1967,7 +2125,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             return
         finfo = self.data[index]
         finfo.newly_created = False
-        finfo.filename = to_text_string(filename)
+        finfo.filename = str(filename)
         finfo.lastmodified = QFileInfo(finfo.filename).lastModified()
 
     def select_savename(self, original_filename):
@@ -2124,12 +2282,85 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         Iterate through self.data and call save() on any modified files.
         """
         all_saved = True
-        for index in range(self.get_stack_count()):
+        n_files_changed = False
+
+        n_files = self.get_stack_count()
+        for index in range(n_files):
+            # If the initial number of files changes while trying to save them
+            # all (e.g. when saving a new file with the same name of another
+            # one that is already open), we must end this `for` cycle. That's
+            # because the length of the `data` list changed, so we'd get an
+            # IndexError if we don't it.
+            # Fixes spyder-ide/spyder#26382
+            if n_files != self.get_stack_count():
+                n_files_changed = True
+                break
+
             if self.data[index].editor.document().isModified():
                 all_saved &= self.save(index, save_new_files=save_new_files)
+
+        # Call this method recursively because the current number of files
+        # changed.
+        # Fixes spyder-ide/spyder#26382
+        if n_files_changed:
+            all_saved &= self.save_all(save_new_files=save_new_files)
+
         return all_saved
 
-    # ------ Update UI
+    def export_with_formatting(self, suffix):
+        """Save file with syntax highlighting."""
+        if not self.data:
+            return
+
+        finfo = self.data[self.get_stack_index()]
+        original_filename = str(Path(finfo.filename).with_suffix(suffix))
+        
+        filters = {".html": "HTML (*.html)", ".rtf": "RTF (*.rtf)"}
+        selectedfilter = filters[suffix]
+
+        self.redirect_stdio.emit(False)
+        filename, _selfilter = getsavefilename(
+            self, _("Export file"),
+            original_filename,
+            filters=";;".join(filters.values()),
+            selectedfilter=selectedfilter,
+            options=QFileDialog.HideNameFilterDetails
+        )
+        self.redirect_stdio.emit(True)
+
+        if filename:
+            file_path = Path(filename)
+            with file_path.open("wb") as f:
+                file_suffix = file_path.suffix.lower()
+                cursor: QTextCursor = finfo.editor.textCursor()
+                cursor.movePosition(
+                    QTextCursor.MoveOperation.Start,
+                    QTextCursor.MoveMode.MoveAnchor
+                )
+                cursor.movePosition(
+                    QTextCursor.MoveOperation.End,
+                    QTextCursor.MoveMode.KeepAnchor
+                )
+
+                bg_color = ""
+                if finfo.editor.highlighter is not None:
+                    bg_color = finfo.editor.highlighter.background_color
+
+                if file_suffix == ".html":
+                    _html = selection_to_html(cursor, bg_color)
+                    f.write(_html.encode("utf-8"))
+                elif file_suffix == ".rtf":
+                    f.write(selection_to_rtf(cursor, bg_color))
+
+    def export_html(self):
+        """Export the current file as HTML."""
+        self.export_with_formatting(".html")
+
+    def export_rtf(self):
+        """Export the current file as RTF."""
+        self.export_with_formatting(".rtf")
+
+    # ---- Update UI
     def start_stop_analysis_timer(self):
         self.is_analysis_done = False
         self.analysis_timer.stop()
@@ -2405,15 +2636,22 @@ class EditorStack(QWidget, SpyderWidgetMixin):
 
         # Set current editor
         if self.get_stack_count():
-            index = self.get_stack_index()
             finfo = self.data[index]
             editor = finfo.editor
             editor.setFocus()
+
+            if self.formatting_action is not None:
+                self.formatting_action.setEnabled(
+                    editor.formatting_enabled and not editor.isReadOnly()
+                )
+
+            index = self.get_stack_index()
             self._refresh_outlineexplorer(index, update=False)
-            self.sig_update_code_analysis_actions.emit()
             self.__refresh_statusbar(index)
             self.__refresh_readonly(index)
             self.__check_file_status(index)
+
+            self.sig_update_code_analysis_actions.emit()
             self.__modify_stack_title()
             self.update_plugin_title.emit()
         else:
@@ -2453,8 +2691,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         self.set_stack_title(index, state)
 
         # Toggle save/save all actions state
-        self.save_action.setEnabled(state)
-        self.refresh_save_all_action.emit()
+        self.refresh_save_actions.emit()
 
         # Refreshing eol mode
         eol_chars = finfo.editor.get_line_separator()
@@ -2522,13 +2759,28 @@ class EditorStack(QWidget, SpyderWidgetMixin):
                 QMessageBox.Ok
             )
 
-    def create_new_editor(self, fname, enc, txt, set_current, new=False,
-                          cloned_from=None, add_where='end'):
+    def create_new_editor(
+        self,
+        fname: str,
+        enc: str,
+        txt: str,
+        set_current: bool,
+        new: bool = False,
+        cloned_from: bool = None,
+        add_where: str = "end",
+        extensions: list[type[EditorExtension]] | None = None,
+        panels: list[tuple[type[Panel], PanelPosition]] | None = None,
+        shortcuts: (
+            list[tuple[str, Callable[[CodeEditor], None], str]] | None
+        ) = None,
+    ):
         """
         Create a new editor instance
         Returns finfo object (instead of editor as in previous releases)
         """
-        editor = codeeditor.CodeEditor(self)
+        editor = CodeEditor(
+            self, extensions=extensions, panels=panels, shortcuts=shortcuts
+        )
         editor.go_to_definition.connect(
             lambda fname, line, column: self.sig_go_to_definition.emit(
                 fname, line, column))
@@ -2546,7 +2798,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         editor.sig_new_file.connect(self.sig_new_file)
         editor.sig_process_code_analysis.connect(
             self.sig_update_code_analysis_actions)
-        editor.sig_refresh_formatting.connect(self.sig_refresh_formatting)
+        editor.sig_refresh_formatting.connect(self.refresh_formatting)
         editor.sig_save_requested.connect(self.save)
         language = get_file_language(fname, txt)
         editor.setup_editor(
@@ -2589,7 +2841,8 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             remove_trailing_newlines=self.remove_trailing_newlines,
             add_newline=self.add_newline,
             format_on_save=self.format_on_save,
-            multi_cursor_enabled=self.multicursor_support
+            multi_cursor_enabled=self.multicursor_support,
+            mouse_shortcuts=self.mouse_shortcuts
         )
 
         if cloned_from is None:
@@ -2602,16 +2855,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             self.editor_cursor_position_changed)
         editor.textChanged.connect(self.start_stop_analysis_timer)
 
-        # Register external panels
-        for panel_class, args, kwargs, position in self.external_panels:
-            self.register_panel(
-                panel_class, *args, position=position, **kwargs)
-
-        def perform_completion_request(lang, method, params):
-            self.sig_perform_completion_request.emit(lang, method, params)
-
-        editor.sig_perform_completion_request.connect(
-            perform_completion_request)
+        editor.language_services = self.language_services
         editor.sig_start_operation_in_progress.connect(self.spinner.start)
         editor.sig_stop_operation_in_progress.connect(self.spinner.stop)
         editor.modificationChanged.connect(
@@ -2677,7 +2921,7 @@ class EditorStack(QWidget, SpyderWidgetMixin):
 
         editor = self.get_current_editor()
         language = editor.language.lower()
-        signature = to_text_string(signature)
+        signature = str(signature)
         signature = unicodedata.normalize("NFKD", signature)
         parts = signature.split('\n\n')
         definition = parts[0]
@@ -2700,13 +2944,32 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         }
         self.sig_help_requested.emit(doc)
 
-    def new(self, filename, encoding, text, default_content=False,
-            empty=False):
+    def new(
+        self,
+        filename: str,
+        encoding: str,
+        text: str,
+        default_content: bool = False,
+        empty: bool = False,
+        extensions: list[type[EditorExtension]] | None = None,
+        panels: list[tuple[type[Panel], PanelPosition]] | None = None,
+        shortcuts: (
+            list[tuple[str, Callable[[CodeEditor], None], str]] | None
+        ) = None,
+    ):
         """
         Create new filename with *encoding* and *text*
         """
-        finfo = self.create_new_editor(filename, encoding, text,
-                                       set_current=False, new=True)
+        finfo = self.create_new_editor(
+            filename,
+            encoding,
+            text,
+            set_current=False,
+            new=True,
+            extensions=extensions,
+            panels=panels,
+            shortcuts=shortcuts,
+        )
         finfo.editor.set_cursor_position('eof')
         if not empty:
             finfo.editor.insert_text(os.linesep)
@@ -2715,14 +2978,24 @@ class EditorStack(QWidget, SpyderWidgetMixin):
             finfo.editor.document().setModified(False)
         return finfo
 
-    def load(self, filename, set_current=True, add_where='end',
-             processevents=True):
+    def load(
+        self,
+        filename: str,
+        set_current: bool = True,
+        add_where: str = "end",
+        processevents: bool = True,
+        extensions: list[type[EditorExtension]] | None = None,
+        panels: list[tuple[type[Panel], PanelPosition]] | None = None,
+        shortcuts: (
+            list[tuple[str, Callable[[CodeEditor], None], str]] | None
+        ) = None,
+    ):
         """
         Load filename, create an editor instance and return it.
 
         This also sets the hash of the loaded file in the autosave component.
         """
-        filename = osp.abspath(to_text_string(filename))
+        filename = osp.abspath(str(filename))
 
         if processevents:
             self.starting_long_process.emit(_("Loading %s...") % filename)
@@ -2740,8 +3013,16 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         self.autosave.file_hashes[filename] = hash(text)
 
         # Create editor
-        finfo = self.create_new_editor(filename, enc, text, set_current,
-                                       add_where=add_where)
+        finfo = self.create_new_editor(
+            filename,
+            enc,
+            text,
+            set_current,
+            add_where=add_where,
+            extensions=extensions,
+            panels=panels,
+            shortcuts=shortcuts,
+        )
         index = self.data.index(finfo)
 
         if processevents:
@@ -2829,11 +3110,11 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         finfo.editor.add_newline_to_file()
 
     def fix_indentation(self, index=None):
-        """Replace tab characters by spaces"""
+        """Replace tab characters with spaces."""
         if index is None:
             index = self.get_stack_index()
         finfo = self.data[index]
-        logger.debug(f"Fix indentation for file {finfo.filename}")
+        logger.debug(f"Convert tabs to spaces for file {finfo.filename}")
         finfo.editor.fix_indentation()
 
     def format_document_or_selection(self, index=None):
@@ -2842,6 +3123,14 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         finfo = self.data[index]
         logger.debug(f"Run formatting in file {finfo.filename}")
         finfo.editor.format_document_or_range()
+
+    def refresh_formatting(self):
+        editor = self.get_current_editor()
+        if editor:
+            if self.formatting_action is not None:
+                self.formatting_action.setEnabled(
+                    editor.formatting_enabled and not editor.isReadOnly()
+                )
 
     # ---- Run
     def _get_lines_cursor(self, direction):
@@ -3027,14 +3316,3 @@ class EditorStack(QWidget, SpyderWidgetMixin):
         else:
             event.ignore()
         event.acceptProposedAction()
-
-    def register_panel(self, panel_class, *args,
-                       position=Panel.Position.LEFT, **kwargs):
-        """Register a panel in all codeeditors."""
-        if (panel_class, args, kwargs, position) not in self.external_panels:
-            self.external_panels.append((panel_class, args, kwargs, position))
-        for finfo in self.data:
-            cur_panel = finfo.editor.panels.register(
-                panel_class(*args, **kwargs), position=position)
-            if not cur_panel.isVisible():
-                cur_panel.setVisible(True)

@@ -8,7 +8,7 @@
 
 # Third-party imports
 from qtpy.QtCore import Qt, Signal
-from qtpy.QtGui import QColor, QTextFrameFormat
+from qtpy.QtGui import QColor, QTextFrameFormat, QTextCursor
 from qtpy.QtWidgets import QTextEdit
 
 # Local imports
@@ -19,8 +19,9 @@ from spyder.widgets.mixins import (BaseEditMixin, GetHelpMixin,
                                    TracebackLinksMixin)
 
 
-class ControlWidget(TracebackLinksMixin, GetHelpMixin,
-                    QTextEdit, BaseEditMixin):
+class ControlWidget(
+    TracebackLinksMixin, GetHelpMixin, BaseEditMixin, QTextEdit
+):
     """
     Subclass of QTextEdit with features from Spyder's mixins to use as the
     control widget for IPython widgets
@@ -67,7 +68,7 @@ class ControlWidget(TracebackLinksMixin, GetHelpMixin,
         ruler.setWidth(10000)
         ruler.setBackground(QColor(SpyderPalette.COLOR_TEXT_1))
         cursor = self.textCursor()
-        cursor.movePosition(cursor.End)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertFrame(ruler)
 
     # ---- Private methods
@@ -100,15 +101,15 @@ class ControlWidget(TracebackLinksMixin, GetHelpMixin,
     def focusInEvent(self, event):
         """Reimplement Qt method to send focus change notification"""
         self.sig_focus_changed.emit()
-        return super(ControlWidget, self).focusInEvent(event)
+        return super().focusInEvent(event)
 
     def focusOutEvent(self, event):
         """Reimplement Qt method to send focus change notification"""
         self.sig_focus_changed.emit()
-        return super(ControlWidget, self).focusOutEvent(event)
+        return super().focusOutEvent(event)
 
 
-class PageControlWidget(QTextEdit, BaseEditMixin):
+class PageControlWidget(BaseEditMixin, QTextEdit):
     """
     Subclass of QTextEdit with features from Spyder's mixins.BaseEditMixin to
     use as the paging widget for IPython widgets
@@ -140,9 +141,9 @@ class PageControlWidget(QTextEdit, BaseEditMixin):
     def focusInEvent(self, event):
         """Reimplement Qt method to send focus change notification"""
         self.sig_focus_changed.emit()
-        return super(PageControlWidget, self).focusInEvent(event)
+        return super().focusInEvent(event)
 
     def focusOutEvent(self, event):
         """Reimplement Qt method to send focus change notification"""
         self.sig_focus_changed.emit()
-        return super(PageControlWidget, self).focusOutEvent(event)
+        return super().focusOutEvent(event)

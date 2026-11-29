@@ -200,7 +200,7 @@ To update the console's namespace with modified function, we have two options:
 * Option 1: Execute the whole file :file:`hello.py` again by pressing :kbd:`F5`: this creates a new function object ``hello`` (and overrides the old one).
   You should find that if you press :kbd:`F5`, and then call ``hello()`` at the prompt, the new text ``Later World`` is printed.
 
-* Option 2: Select the region you have changed (in this case the whole function ``hello``, starting from the line ``def hello():`` down to ``print("Later World")``, then click :menuselection:`Run --> Run selection or current line` or press :kbd:`F9`.
+* Option 2: Select the region you have changed (in this case the whole function ``hello``, starting from the line ``def hello():`` down to ``print("Later World")``, then click :menuselection:`Run --> Run current line/selection` or press :kbd:`F9`.
 
   This will update the ``hello`` object in the :guilabel:`Console` without having to execute the whole :file:`hello.py` file:
 
@@ -364,8 +364,11 @@ Shortcuts for useful functions
 
 .. _cell-shortcut-ref:
 
-* :kbd:`Ctrl-Enter`\* executes the current cell (menu entry :menuselection:`Run --> Run cell`).
-  A cell is defined as the code between two lines which start with the characters ``#%%``, ``# %%`` or ``# <codecell>``.
+* :kbd:`Ctrl-Enter`\* (menu entry :menuselection:`Run --> Run cell`) executes the current cell, i.e. the cell where the cursor is located.
+  Cells are delimited by lines that start with ``#%%`` or ``# %%``.
+  A cell spans from one of these lines to the next one, or to the start or end of the file if no further cell markers are present.
+  If a file has no such lines it is treated as a single cell, so :kbd:`Ctrl-Enter` executes the whole file.
+  Lines starting with ``# <codecell>`` or ``# In[``, as found in Python scripts exported from IPython and Jupyter notebooks, are recognized as cell separators too.
 
 * :kbd:`Shift-Enter`\* executes the current cell and advances the cursor to the next cell (menu entry :menuselection:`Run --> Run cell and advance`).
 

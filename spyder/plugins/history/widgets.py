@@ -19,7 +19,6 @@ from qtpy.QtWidgets import QVBoxLayout, QWidget
 from spyder.api.config.decorators import on_conf_change
 from spyder.api.translations import _
 from spyder.api.widgets.main_widget import PluginMainWidget
-from spyder.py3compat import is_text_string, to_text_string
 from spyder.utils import encoding
 from spyder.utils.sourcecode import normalize_eols
 from spyder.widgets.findreplace import FindReplace
@@ -52,6 +51,8 @@ class HistoryWidget(PluginMainWidget):
     """
     History plugin main widget.
     """
+
+    HELP_URL = "https://docs.spyder-ide.org/current/panes/historylog"
 
     # Signals
     sig_focus_changed = Signal()
@@ -149,14 +150,6 @@ class HistoryWidget(PluginMainWidget):
     def on_line_numbers_update(self, value):
         for editor in self.editors:
             editor.toggle_line_numbers(value)
-
-    @on_conf_change(section='appearance', option=['selected', 'ui_theme'])
-    def on_color_scheme_change(self, option, value):
-        if option == 'ui_theme':
-            value = self.get_conf('selected', section='appearance')
-
-        for editor in self.editors:
-            editor.set_color_scheme(value)
 
     # --- Public API
     # ------------------------------------------------------------------------
@@ -289,11 +282,11 @@ class HistoryWidget(PluginMainWidget):
         command: str
             Command to append to history file.
         """
-        if not is_text_string(filename):  # filename is a QString
-            filename = to_text_string(filename.toUtf8(), 'utf-8')
+        if not isinstance(filename, str):  # filename is a QString
+            filename = str(filename.toUtf8())
 
         index = self.filenames.index(filename)
-        command = to_text_string(command)
+        command = str(command)
         self.editors[index].append(command)
 
         if self.get_conf('go_to_eof'):

@@ -17,17 +17,31 @@ import sys
 
 from qtpy.compat import from_qvariant
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import (QApplication, QButtonGroup, QGridLayout, QGroupBox,
-                            QHBoxLayout, QLabel, QMessageBox, QVBoxLayout,
-                            QWidget)
+from qtpy.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QVBoxLayout,
+    QWidget
+)
 
-from spyder.config.base import (_, DISABLED_LANGUAGES, LANGUAGE_CODES,
-                                is_conda_based_app, save_lang_conf)
 from spyder.api.plugins import Plugins
 from spyder.api.preferences import PluginConfigPage
-from spyder.py3compat import to_text_string
+from spyder.api.translations import _
+from spyder.config.base import (DISABLED_LANGUAGES, LANGUAGE_CODES,
+                                is_conda_based_app, save_lang_conf)
 
 HDPI_QT_PAGE = "https://doc.qt.io/qt-5/highdpi.html"
+
+# Maximum value allowed for each custom high DPI scale factor, because larger
+# ones make the interface unusable. See spyder-ide/spyder#26495.
+# Note: This must be an integer between 2 and 9 for the regex used to validate
+# the scale factors to work.
+MAX_CUSTOM_SCALE_FACTOR = 5
 
 
 class ApplicationConfigPage(PluginConfigPage):
@@ -62,7 +76,7 @@ class ApplicationConfigPage(PluginConfigPage):
 
         single_instance_box = newcb(_("Use a single instance"),
                                     'single_instance',
-                                    tip=_("Set this to open external<br> "
+                                    tip=_("Set this to open external "
                                           "Python files in an already running "
                                           "instance (Requires a restart)"))
 
@@ -78,6 +92,9 @@ class ApplicationConfigPage(PluginConfigPage):
             _("Check for stable releases only"),
             'check_stable_only',
             section='update_manager'
+        )
+        disable_zoom_mouse_cb = newcb(
+            _("Disable zoom with Ctrl/Cmd + mouse wheel"), "disable_zoom_mouse"
         )
 
         # Decide if it's possible to activate or not single instance mode
@@ -102,6 +119,7 @@ class ApplicationConfigPage(PluginConfigPage):
         advanced_layout.addWidget(popup_console_box)
         advanced_layout.addWidget(check_update_cb)
         advanced_layout.addWidget(stable_only_cb)
+        advanced_layout.addWidget(disable_zoom_mouse_cb)
 
         advanced_widget = QWidget()
         advanced_widget.setLayout(advanced_layout)
@@ -109,8 +127,30 @@ class ApplicationConfigPage(PluginConfigPage):
         # --- Panes
         interface_group = QGroupBox(_("Panes"))
 
+        empty_messages_box = newcb(
+            _("Show friendly message when some panes are empty"),
+            'show_message_when_panes_are_empty',
+            restart=True
+        )
         verttabs_box = newcb(_("Vertical tabs in panes"),
                              'vertical_tabs', restart=True)
+
+        tab_close_choices = [
+            (_("Automatic"), "automatic"),
+            (_("Left"), "left"),
+            (_("Right"), "right")
+        ]
+        tab_close_combo = self.create_combobox(
+            _("Close button position for tabs:"),
+            tab_close_choices,
+            "tab_close_position",
+            tip=(
+                "Decide where you want to locate the button to close tabs "
+                "(e.g. files in the Editor)"
+            ),
+            restart=True,
+        )
+
         margin_box = newcb(_("Custom margin for panes:"),
                            'use_custom_margin')
         margin_spin = self.create_spinbox("", _("pixels"), 'custom_margin',
@@ -134,19 +174,26 @@ class ApplicationConfigPage(PluginConfigPage):
         cursor_spin.slabel.setEnabled(
             self.get_option('use_custom_cursor_blinking'))
 
-        margins_cursor_layout = QGridLayout()
-        margins_cursor_layout.addWidget(margin_box, 0, 0)
-        margins_cursor_layout.addWidget(margin_spin.spinbox, 0, 1)
-        margins_cursor_layout.addWidget(margin_spin.slabel, 0, 2)
-        margins_cursor_layout.addWidget(cursor_box, 1, 0)
-        margins_cursor_layout.addWidget(cursor_spin.spinbox, 1, 1)
-        margins_cursor_layout.addWidget(cursor_spin.slabel, 1, 2)
-        margins_cursor_layout.setColumnStretch(2, 100)
+        glayout = QGridLayout()
+        glayout.addWidget(tab_close_combo.label, 0, 0)
+        glayout.addWidget(tab_close_combo.combobox, 0, 1)
+        glayout.addWidget(tab_close_combo.help_label, 0, 2)
+        glayout.addWidget(margin_box, 1, 0)
+        glayout.addWidget(margin_spin.spinbox, 1, 1)
+        glayout.addWidget(margin_spin.slabel, 1, 2)
+        glayout.addWidget(cursor_box, 2, 0)
+        glayout.addWidget(cursor_spin.spinbox, 2, 1)
+        glayout.addWidget(cursor_spin.slabel, 2, 2)
+
+        hg_layout = QHBoxLayout()
+        hg_layout.addLayout(glayout)
+        hg_layout.addStretch()
 
         # Layout interface
         interface_layout = QVBoxLayout()
+        interface_layout.addWidget(empty_messages_box)
         interface_layout.addWidget(verttabs_box)
-        interface_layout.addLayout(margins_cursor_layout)
+        interface_layout.addLayout(hg_layout)
         interface_group.setLayout(interface_layout)
 
         if sys.platform == "darwin" and not is_conda_based_app():
@@ -213,13 +260,24 @@ class ApplicationConfigPage(PluginConfigPage):
             restart=True
         )
 
+        # A scale factor is a number between 1 and MAX_CUSTOM_SCALE_FACTOR,
+        # with or without decimals. The maximum itself can only be followed
+        # by zeros after the decimal point (e.g. 5.0 but not 5.01).
+        scale_factor_regex = (
+            rf"(?:[1-{MAX_CUSTOM_SCALE_FACTOR - 1}](?:\.[0-9]*)?"
+            rf"|{MAX_CUSTOM_SCALE_FACTOR}(?:\.0*)?)"
+        )
+
         self.custom_scaling_edit = self.create_lineedit(
             "",
             'high_dpi_custom_scale_factors',
-            tip=_("Enter values for different screens separated by semicolons "
-                  "';'.\n Float values are supported"),
+            tip=_(
+                "Enter values between 1 and {max_factor} for different "
+                "screens separated by semicolons ';'. Float values are "
+                "supported"
+            ).format(max_factor=MAX_CUSTOM_SCALE_FACTOR),
             alignment=Qt.Horizontal,
-            regex=r"[1-9]+(?:\.[0-9]*)(;[1-9]+(?:\.[0-9]*))*",
+            regex=rf"{scale_factor_regex}(?:;{scale_factor_regex})*",
             restart=True
         )
 
@@ -290,7 +348,7 @@ class ApplicationConfigPage(PluginConfigPage):
         for combobox, (sec, opt, _default) in list(self.comboboxes.items()):
             if opt == 'interface_language':
                 data = combobox.itemData(combobox.currentIndex())
-                value = from_qvariant(data, to_text_string)
+                value = from_qvariant(data, str)
                 break
         try:
             save_lang_conf(value)

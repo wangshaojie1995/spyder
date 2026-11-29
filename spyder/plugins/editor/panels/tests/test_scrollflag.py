@@ -10,12 +10,15 @@ import sys
 
 # Third party imports
 import pytest
+from lsprotocol import types as lsp
 from qtpy.QtCore import QPoint, Qt
 from qtpy.QtGui import QFont
 
 # Local imports
-from spyder.plugins.editor.widgets.codeeditor import CodeEditor
+from spyder.plugins.debugger.panels.debuggerpanel import DebuggerPanel
 from spyder.plugins.debugger.utils.breakpointsmanager import BreakpointsManager
+from spyder.plugins.editor.api.panel import PanelPosition
+from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -23,14 +26,16 @@ from spyder.plugins.debugger.utils.breakpointsmanager import BreakpointsManager
 
 @pytest.fixture
 def editor_bot(qtbot):
-    widget = CodeEditor(None)
-    widget.setup_editor(linenumbers=True,
-                        markers=True,
-                        show_blanks=True,
-                        scrollflagarea=True,
-                        font=QFont("Courier New", 10),
-                        color_scheme='Zenburn',
-                        language='Python')
+    widget = CodeEditor(None, panels=[(DebuggerPanel, PanelPosition.LEFT)])
+    widget.setup_editor(
+        linenumbers=True,
+        markers=True,
+        show_blanks=True,
+        scrollflagarea=True,
+        font=QFont("Courier New", 10),
+        color_scheme="Zenburn",
+        language="Python",
+    )
     qtbot.addWidget(widget)
     return widget
 
@@ -107,15 +112,27 @@ def test_flag_painting(editor_bot, qtbot):
     # Trigger the painting of all flag types.
     editor.breakpoints_manager.toogle_breakpoint(line_number=2)
     editor.process_todo([[True, 3]])
-    analysis = [{'source': 'pycodestyle', 'range':{
-                    'start': {'line': 4, 'character': 0},
-                    'end': {'line': 4, 'character': 1}},
-                 'line': 4, 'code': 'E227','message': 'E227 warning',
-                 'severity': 2},
-                 {'source': 'pyflakes', 'range':{
-                     'start': {'line': 5, 'character': 0},
-                     'end': {'line': 5, 'character': 1}},
-                  'message': 'syntax error', 'severity': 1}]
+    analysis = [
+        lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=4, character=0),
+                end=lsp.Position(line=4, character=1),
+            ),
+            message='E227 warning',
+            severity=lsp.DiagnosticSeverity.Warning,
+            code='E227',
+            source='flake8',
+        ),
+        lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=5, character=0),
+                end=lsp.Position(line=5, character=1),
+            ),
+            message='syntax error',
+            severity=lsp.DiagnosticSeverity.Error,
+            source='pyflakes',
+        ),
+    ]
     editor.process_code_analysis(analysis)
     editor.highlight_found_results('line6')
     with qtbot.waitSignal(editor.sig_flags_changed, raising=True,
@@ -130,15 +147,27 @@ def test_flag_painting(editor_bot, qtbot):
     # Trigger the painting of all flag types.
     editor.breakpoints_manager.toogle_breakpoint(line_number=2)
     editor.process_todo([[True, 3]])
-    analysis = [{'source': 'pycodestyle', 'range':{
-                    'start': {'line': 4, 'character': 0},
-                    'end': {'line': 4, 'character': 1}},
-                 'line': 4, 'code': 'E227','message': 'E227 warning',
-                 'severity': 2},
-                 {'source': 'pyflakes', 'range':{
-                     'start': {'line': 5, 'character': 0},
-                     'end': {'line': 5, 'character': 1}},
-                  'message': 'syntax error', 'severity': 1}]
+    analysis = [
+        lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=4, character=0),
+                end=lsp.Position(line=4, character=1),
+            ),
+            message='E227 warning',
+            severity=lsp.DiagnosticSeverity.Warning,
+            code='E227',
+            source='flake8',
+        ),
+        lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=5, character=0),
+                end=lsp.Position(line=5, character=1),
+            ),
+            message='syntax error',
+            severity=lsp.DiagnosticSeverity.Error,
+            source='pyflakes',
+        ),
+    ]
     editor.process_code_analysis(analysis)
     editor.highlight_found_results('line6')
     with qtbot.waitSignal(editor.sig_flags_changed, raising=True,
@@ -235,7 +264,7 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     # While the alt key is pressed, click with the mouse in the middle of the
     # editor's height and assert that the editor vertical scrollbar has moved
     # to its middle range position.
-    with qtbot.waitSignal(editor.sig_alt_left_mouse_pressed, raising=True):
+    with qtbot.waitSignal(editor.sig_scrollflag_shortcut_click, raising=True):
         qtbot.mousePress(editor.viewport(), Qt.LeftButton,
                          Qt.AltModifier, QPoint(w//2, h//2))
     assert vsb.value() == (vsb.minimum()+vsb.maximum())//2
@@ -243,7 +272,7 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     # While the alt key is pressed, click with the mouse at the top of the
     # editor's height and assert that the editor vertical scrollbar has moved
     # to its minimum position.
-    with qtbot.waitSignal(editor.sig_alt_left_mouse_pressed, raising=True):
+    with qtbot.waitSignal(editor.sig_scrollflag_shortcut_click, raising=True):
         qtbot.mousePress(editor.viewport(), Qt.LeftButton,
                          Qt.AltModifier, QPoint(w//2, 1))
     assert vsb.value() == vsb.minimum()
@@ -251,7 +280,7 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     # While the alt key is pressed, click with the mouse at the bottom of the
     # editor's height and assert that the editor vertical scrollbar has moved
     # to its maximum position.
-    with qtbot.waitSignal(editor.sig_alt_left_mouse_pressed, raising=True):
+    with qtbot.waitSignal(editor.sig_scrollflag_shortcut_click, raising=True):
         qtbot.mousePress(editor.viewport(), Qt.LeftButton,
                          Qt.AltModifier, QPoint(w//2, h-1))
     assert vsb.value() == vsb.maximum()

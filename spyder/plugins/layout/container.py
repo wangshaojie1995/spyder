@@ -14,12 +14,13 @@ import sys
 
 # Third party imports
 from qtpy.QtCore import Qt, Slot
-from qtpy.QtWidgets import QMessageBox
+from qtpy.QtWidgets import QActionGroup, QMessageBox
 
 # Local imports
 from spyder.api.exceptions import SpyderAPIError
 from spyder.api.translations import _
 from spyder.api.widgets.main_container import PluginMainContainer
+from spyder.config.utils import is_wsl
 from spyder.plugins.layout.api import BaseGridLayoutType
 from spyder.plugins.layout.layouts import DefaultLayouts
 from spyder.plugins.layout.widgets.dialog import (
@@ -102,10 +103,17 @@ class LayoutContainer(PluginMainContainer):
             context=Qt.ApplicationShortcut,
             register_shortcut=True,
             shortcut_context='_')
+
         if sys.platform == 'darwin':
             self._fullscreen_action.setEnabled(False)
             self._fullscreen_action.setToolTip(_("For fullscreen mode use the "
                                                  "macOS built-in feature"))
+
+        if is_wsl():
+            self._fullscreen_action.setEnabled(False)
+            self._fullscreen_action.setToolTip(
+                _("Fullscreen mode doesn't work reliably on WSL")
+            )
 
         # Lock dockwidgets and toolbars
         self._lock_interface_action = self.create_action(
@@ -171,10 +179,16 @@ class LayoutContainer(PluginMainContainer):
         """
         menu = self._layouts_menu
         menu.clear_actions()
+
+        current_layout = self.get_conf('current_layout')
         names = self.get_conf('names')
         ui_names = self.get_conf('ui_names')
         order = self.get_conf('order')
         active = self.get_conf('active')
+
+        # Add the layout actions to an exclusive QActionGroup
+        layout_action_group = QActionGroup(self)
+        layout_action_group.setExclusive(True)
 
         actions = []
         for name in order:
@@ -193,11 +207,14 @@ class LayoutContainer(PluginMainContainer):
                 layout_switch_action = self.create_action(
                     name,
                     text=name,
+                    toggled=True,
                     triggered=trigger(),
+                    initial=(current_layout == str(index)),
                     register_shortcut=False,
-                    overwrite=True
+                    overwrite=True,
                 )
 
+                layout_action_group.addAction(layout_switch_action)
                 actions.append(layout_switch_action)
 
         for item in actions:
@@ -337,6 +354,7 @@ class LayoutContainer(PluginMainContainer):
                 self.set_conf('ui_names', ui_names)
                 self.set_conf('order', order)
                 self.set_conf('active', active)
+                self.set_conf('current_layout', index)
 
             self.update_layout_menu_actions()
 
@@ -372,6 +390,7 @@ class LayoutContainer(PluginMainContainer):
         )
 
         if answer == QMessageBox.Yes:
+            self.set_conf('current_layout', self.get_conf_default('current_layout'))
             self._plugin.setup_layout(default=True)
 
     @Slot()

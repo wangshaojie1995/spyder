@@ -14,7 +14,7 @@ import traceback
 from typing import Any, Callable, Optional
 
 # Third-party imports
-from qtpy.QtCore import Slot, QModelIndex, QPoint, QSize, Qt
+from qtpy.QtCore import QModelIndex, QPoint, QSize, Qt, Signal, Slot
 from qtpy.QtGui import QTextOption
 from qtpy.QtWidgets import (
     QAbstractItemView, QButtonGroup, QGroupBox, QHBoxLayout, QHeaderView,
@@ -23,8 +23,8 @@ from qtpy.QtWidgets import (
 
 # Local imports
 from spyder.api.fonts import SpyderFontsMixin, SpyderFontType
+from spyder.api.translations import _
 from spyder.api.widgets.mixins import SpyderWidgetMixin
-from spyder.config.base import _
 from spyder.plugins.variableexplorer.widgets.basedialog import BaseDialog
 from spyder.plugins.variableexplorer.widgets.objectexplorer import (
     DEFAULT_ATTR_COLS, DEFAULT_ATTR_DETAILS, ToggleColumnTreeView,
@@ -39,13 +39,20 @@ logger = logging.getLogger(__name__)
 
 
 class ObjectExplorerActions:
+    Close = "close"
     Refresh = 'refresh_action'
     ShowCallable = 'show_callable_action'
     ShowSpecialAttributes = 'show_special_attributes_action'
+    CloseAllEditors = 'close_all_editors_action'
 
 
 class ObjectExplorerMenus:
     Options = 'options_menu'
+
+
+class ObjectExplorerOptionsMenuSections:
+    Toggle = 'toggle_section'
+    Close = 'close_section'
 
 
 class ObjectExplorerWidgets:
@@ -57,9 +64,11 @@ class ObjectExplorerWidgets:
 EDITOR_NAME = 'Object'
 
 
-class ObjectExplorer(BaseDialog, SpyderFontsMixin, SpyderWidgetMixin):
+class ObjectExplorer(BaseDialog, SpyderWidgetMixin, SpyderFontsMixin):
     """Object explorer main widget window."""
     CONF_SECTION = 'variable_explorer'
+
+    sig_close_all_editors_requested = Signal()
 
     def __init__(self,
                  obj,
@@ -182,7 +191,12 @@ class ObjectExplorer(BaseDialog, SpyderFontsMixin, SpyderWidgetMixin):
 
         # Add menu item for toggling columns to the Options menu
         for action in self.obj_tree.toggle_column_actions_group.actions():
-            self.add_item_to_menu(action, self.show_cols_submenu)
+            self.add_item_to_menu(
+                action,
+                menu=self.show_cols_submenu,
+                section=ObjectExplorerOptionsMenuSections.Toggle,
+                before_section=ObjectExplorerOptionsMenuSections.Close
+            )
         column_visible = [col.col_visible for col in self._attr_cols]
         for idx, visible in enumerate(column_visible):
             elem = self.obj_tree.toggle_column_actions_group.actions()[idx]
@@ -236,6 +250,14 @@ class ObjectExplorer(BaseDialog, SpyderFontsMixin, SpyderWidgetMixin):
             register_action=False
         )
 
+        self.close_all_editors_action = self.create_action(
+            name=ObjectExplorerActions.CloseAllEditors,
+            text=_("Close all viewers"),
+            icon=self.create_icon("filecloseall"),
+            triggered=self.sig_close_all_editors_requested.emit,
+            register_action=False,
+        )
+
         stretcher = self.create_stretcher(
             ObjectExplorerWidgets.ToolbarStretcher
         )
@@ -247,12 +269,31 @@ class ObjectExplorer(BaseDialog, SpyderFontsMixin, SpyderWidgetMixin):
             triggered=self.refresh_editor,
             register_action=False
         )
+
+        self.close_action = self.create_action(
+            name=ObjectExplorerActions.Close,
+            icon=self.create_icon('close_pane'),
+            text=_('Close'),
+            triggered=self.reject,
+            shortcut=self.get_shortcut(ObjectExplorerActions.Close),
+            register_action=False,
+            register_shortcut=True
+        )
+        self.register_shortcut_for_widget(name='close', triggered=self.reject)
+
         self.refresh_action.setEnabled(self.data_function is not None)
 
         self.show_cols_submenu = self.create_menu(
             ObjectExplorerMenus.Options,
             register=False
         )
+        for item in [self.close_action]:
+            self.add_item_to_menu(
+                item,
+                menu=self.show_cols_submenu,
+                section=ObjectExplorerOptionsMenuSections.Close
+            )
+
         self.options_button = self.create_toolbutton(
             name=ObjectExplorerWidgets.OptionsToolButton,
             text=_('Options'),
@@ -270,6 +311,7 @@ class ObjectExplorer(BaseDialog, SpyderFontsMixin, SpyderWidgetMixin):
         for item in [
             self.toggle_show_callable_action,
             self.toggle_show_special_attribute_action,
+            self.close_all_editors_action,
             stretcher,
             self.refresh_action,
             self.options_button

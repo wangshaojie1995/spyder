@@ -1,27 +1,1902 @@
 # History of changes for Spyder 6
 
-## Version 6.1.0 (Unreleased)
+## Version 6.2.0 (unreleased)
+
+### New features
+
+* Add a new set of interface themes for the entire application, including popular
+  ones from other IDEs such as Dracula, Miami Nights and Grubvox. They can be
+  set in `Preferences > Appearance`.
+* Add a button to export Pandas dataframes to Excel, CSV or Json to the dataframe
+  viewer.
+* Support Polars series in the Variable Explorer.
+* Add submenu `File > Export` to export the current file in the Editor to HTML or
+  RTF.
+* Make copy/paste text in the Editor to Microsoft Word or similar programs grab
+  the syntax highlighting theme too.
+* Add `Ctrl+Alt+Up/Down` shortcuts to move to the next/previous prompt in the
+  IPython console.
+* Add button to close all open viewers to the Variable Explorer and its viewers.
+* Add shortcuts and menu entries to expand/collapse all foldable regions in the
+  Editor to the `Source` menu.
+* Allow Editor and IPython console tabs to be reordered from the browse tabs menu
+  (i.e. the one to the left of tabs) by keeping `Shift` pressed and dragging its
+  entries with the left mouse button.
+* The position for the close button in tabs (left, right or automatic) can be
+  configured in `Preferences > Application > Panes`.
+* Add `--reset-hdpi-settings` command line option to reset incorrect high
+  resolution screen settings without altering other options.
+* Add support to introduce inline (or ghost) completions to the Editor.
+* Add a `LanguageServices` plugin that merges completions, hover, linting,
+  formatting and the other language features from several providers per
+  language, with per-feature request policies configurable in
+  `Preferences > Completion and linting`. Its LSP client provider runs any
+  number of language servers described only by configuration and detects the
+  languages a server registers.
+
+### Important fixes
+
+* Add support for PyQt6 and drop it for PyQt5.
+* Base the standalone installers in Python 3.13.
+* Sign the Windows standalone installer so it's not flagged as untrusted.
+* Greatly improve support to work with Windows network share folders in the
+  Files pane.
+* Make Spyder projects automatically ignore files in `.gitignore` when tracking
+  changes.
+* Add support for PySide6 6.9+.
+* Automatically disable plugins when users disable the ones they depend on (e.g.
+  the Variable Explorer, Debugger and Plots will be auto-disabled if the
+  IPython Console is disabled because they can't do anything without it).
+* Drop support for Python 3.9 and 3.10.
 
 ### API changes
 
-* Add `early_return` and `return_awaitable` kwargs to `AsyncDispatcher` constructor.
-* Add `register_api` and `get_api` methods to `RemoteClient` plugin in order to
-  get and register new rest API modules for the remote client.
-* Add `get_file_api` method to `RemoteClient` to get the
-  `SpyderRemoteFileServicesAPI` rest API module to manage remote file systems.
+#### Editor
+
+* Add `add_extension`, `add_panel` and `add_shortcut` methods to register
+  extensions, panels and shortcuts.
+
+#### Language services
+
+* Add the `LanguageServices` plugin (`Plugins.LanguageServices`) with a typed,
+  asynchronous API based on `lsprotocol` (`completion`, `hover`,
+  `document_symbol`, `formatting`, ...). Providers subclass
+  `spyder.plugins.languageservices.api.LanguageServicesProvider` and register
+  through the `spyder.language_services` entry point. New languages are
+  registered with `Language.register`.
+* The Editor, Outline Explorer and Projects plugins use `LanguageServices`
+  instead of `Completions`.
+* Deprecate the `Completions` plugin, `SpyderCompletionProvider` and the
+  `spyder.completions` entry point. Third-party providers registered there
+  keep working through an adapter, but they cannot report diagnostics.
 
 ----
 
-## Version 6.0.4 (Unreleased)
+## Version 6.2.0a4 (2026-11-12)
+
+### Issues Closed
+
+* [Issue 26465](https://github.com/spyder-ide/spyder/issues/26465) - Consolidate shortcuts to switch between tabs ([PR 26509](https://github.com/spyder-ide/spyder/pull/26509) by [@AbhiRKeesara](https://github.com/AbhiRKeesara))
+* [Issue 26163](https://github.com/spyder-ide/spyder/issues/26163) - Add keyboard shortcut to jump to previous prompts in the IPython console ([PR 26204](https://github.com/spyder-ide/spyder/pull/26204) by [@csreddy98](https://github.com/csreddy98))
+* [Issue 25362](https://github.com/spyder-ide/spyder/issues/25362) - Support clicking on hyperlinks in IPython console output ([PR 26489](https://github.com/spyder-ide/spyder/pull/26489) by [@blair49](https://github.com/blair49))
+* [Issue 24910](https://github.com/spyder-ide/spyder/issues/24910) - IPython Console tabs should not move when selected ([PR 26463](https://github.com/spyder-ide/spyder/pull/26463) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 20441](https://github.com/spyder-ide/spyder/issues/20441) - `Ctrl+Alt+S` shortcut in the editor prevents writing ś in Polish keyboard ([PR 26380](https://github.com/spyder-ide/spyder/pull/26380) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 20201](https://github.com/spyder-ide/spyder/issues/20201) - Support for Qt6 ([PR 26463](https://github.com/spyder-ide/spyder/pull/26463) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 7997](https://github.com/spyder-ide/spyder/issues/7997) - Add shortcut to "Wrap lines" checkbox in Source menu for easy access ([PR 26398](https://github.com/spyder-ide/spyder/pull/26398) by [@isa-zuluaga](https://github.com/isa-zuluaga))
+* [Issue 5459](https://github.com/spyder-ide/spyder/issues/5459) - Active file tab in editor gets moved to the right when tab bar is wider than editor pane ([PR 26463](https://github.com/spyder-ide/spyder/pull/26463) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 5396](https://github.com/spyder-ide/spyder/issues/5396) - Add a command line option to revert High DPI scaling factor ([PR 26418](https://github.com/spyder-ide/spyder/pull/26418) by [@abhiagx](https://github.com/abhiagx))
+* [Issue 2982](https://github.com/spyder-ide/spyder/issues/2982) - Mark current layout in `Window > Window layouts` ([PR 26371](https://github.com/spyder-ide/spyder/pull/26371) by [@CreatedBySeb](https://github.com/CreatedBySeb))
+
+In this release 10 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 26529](PR: Update `spyder-kernels` to 3.2.0a3 (for Spyder 6.2.0a4), by [@dalthviz](https://github.com/dalthviz) ([26529](https://github.com/spyder-ide/spyder/issues/26529))
+* [PR 26523](https://github.com/spyder-ide/spyder/pull/26523) - PR: Update Changelog and Announcements for 6.2.0a4, by [@dalthviz](https://github.com/dalthviz) ([26519](https://github.com/spyder-ide/spyder/issues/26519))
+* [PR 26522](https://github.com/spyder-ide/spyder/pull/26522) - PR: Update user facing changelog with changes added in 6.2.0a4, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26509](https://github.com/spyder-ide/spyder/pull/26509) - PR: Consolidate shortcuts to switch between tabs, by [@AbhiRKeesara](https://github.com/AbhiRKeesara) ([26465](https://github.com/spyder-ide/spyder/issues/26465))
+* [PR 26507](https://github.com/spyder-ide/spyder/pull/26507) - PR: Unskip several tests when using PyQt6 (Testing), by [@dalthviz](https://github.com/dalthviz)
+* [PR 26492](https://github.com/spyder-ide/spyder/pull/26492) - PR: Make Files pane work better with Windows network share folders, by [@shivamvishal](https://github.com/shivamvishal)
+* [PR 26489](https://github.com/spyder-ide/spyder/pull/26489) - PR: Support clicking and opening hyperlinks in the IPython console, by [@blair49](https://github.com/blair49) ([25362](https://github.com/spyder-ide/spyder/issues/25362))
+* [PR 26463](https://github.com/spyder-ide/spyder/pull/26463) - PR: Update PyQt dependencies to PyQt6 and make CI use PyQt6, by [@dalthviz](https://github.com/dalthviz) ([5459](https://github.com/spyder-ide/spyder/issues/5459), [24910](https://github.com/spyder-ide/spyder/issues/24910), [20201](https://github.com/spyder-ide/spyder/issues/20201))
+* [PR 26461](https://github.com/spyder-ide/spyder/pull/26461) - PR: Qt6 patches from the Debian team, by [@juliangilbey](https://github.com/juliangilbey) ([](https://github.com/test_save_figure_to_file[image/issues/))
+* [PR 26446](https://github.com/spyder-ide/spyder/pull/26446) - PR: Use Pylint json2 format (Code analysis), by [@CreatedBySeb](https://github.com/CreatedBySeb)
+* [PR 26424](https://github.com/spyder-ide/spyder/pull/26424) - PR: Add Help action to options menu of plugins to show its documentation, by [@jsbautista](https://github.com/jsbautista)
+* [PR 26418](https://github.com/spyder-ide/spyder/pull/26418) - PR: Add command line option to reset high DPI settings (Application), by [@abhiagx](https://github.com/abhiagx) ([5396](https://github.com/spyder-ide/spyder/issues/5396))
+* [PR 26398](https://github.com/spyder-ide/spyder/pull/26398) - PR: Add shortcut to toggle wrap lines (Editor), by [@isa-zuluaga](https://github.com/isa-zuluaga) ([7997](https://github.com/spyder-ide/spyder/issues/7997))
+* [PR 26380](https://github.com/spyder-ide/spyder/pull/26380) - PR: Change shortcut to save all files to avoid conflict with Polish keyboards (Preferences), by [@jsbautista](https://github.com/jsbautista) ([20441](https://github.com/spyder-ide/spyder/issues/20441))
+* [PR 26376](https://github.com/spyder-ide/spyder/pull/26376) - PR: Improve icons to create editor splits, by [@conradolandia](https://github.com/conradolandia)
+* [PR 26374](https://github.com/spyder-ide/spyder/pull/26374) - PR: Allow Spyder projects to consider `gitignore` for files to not watch, by [@hlouzada](https://github.com/hlouzada)
+* [PR 26371](https://github.com/spyder-ide/spyder/pull/26371) - PR: Mark current layout with radio boxes (Layouts), by [@CreatedBySeb](https://github.com/CreatedBySeb) ([2982](https://github.com/spyder-ide/spyder/issues/2982))
+* [PR 26336](https://github.com/spyder-ide/spyder/pull/26336) - PR: Add Language services plugin to replace Completions one, by [@hlouzada](https://github.com/hlouzada)
+* [PR 26204](https://github.com/spyder-ide/spyder/pull/26204) - PR: Add shortcuts to jump to previous/next prompt (IPython console), by [@csreddy98](https://github.com/csreddy98) ([26163](https://github.com/spyder-ide/spyder/issues/26163), [26163](https://github.com/spyder-ide/spyder/issues/26163))
+
+In this release 19 pull requests were closed.
+
+----
+
+## Version 6.2.0a3 (2026-09-22)
+
+### Issues Closed
+
+* [Issue 26148](https://github.com/spyder-ide/spyder/issues/26148) - Customize location to close tabs on macOS ([PR 26200](https://github.com/spyder-ide/spyder/pull/26200) by [@athompson673](https://github.com/athompson673))
+* [Issue 25775](https://github.com/spyder-ide/spyder/issues/25775) - Allow drag and rearrange tabs directly in the browse tabs menu ([PR 26247](https://github.com/spyder-ide/spyder/pull/26247) by [@SimpleZion](https://github.com/SimpleZion))
+* [Issue 25550](https://github.com/spyder-ide/spyder/issues/25550) - `TypeError: SpyderPdb.__init__() got an unexpected keyword argument 'mode'` in Python 3.14
+
+In this release 3 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 26358](https://github.com/spyder-ide/spyder/pull/26358) - PR: Update `spyder-kernels` to 3.2.0a2 (for Spyder 6.2.0a3), by [@dalthviz](https://github.com/dalthviz)
+* [PR 26354](https://github.com/spyder-ide/spyder/pull/26354) - PR: Update user facing changelog with changes added in 6.2.0a3, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26331](https://github.com/spyder-ide/spyder/pull/26331) - PR: Use SVGs as they are when they do not have a colorizer-enabled class (Utils), by [@conradolandia](https://github.com/conradolandia)
+* [PR 26329](https://github.com/spyder-ide/spyder/pull/26329) - PR: Support Matplotlib automatic backend detection for Qt6 and enable two tests for it (IPython console) , by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26328](https://github.com/spyder-ide/spyder/pull/26328) - PR: Make tabs scroll buttons smaller in all operating systems (Utils), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26324](https://github.com/spyder-ide/spyder/pull/26324) - PR: Update Python version when creating dev conda environment in Contributing guide, by [@dalthviz](https://github.com/dalthviz)
+* [PR 26319](https://github.com/spyder-ide/spyder/pull/26319) - PR: Make Online Help follow the interface theme, by [@conradolandia](https://github.com/conradolandia)
+* [PR 26314](https://github.com/spyder-ide/spyder/pull/26314) - PR: UI improvements to the in-app appeal dialog (Application), by [@conradolandia](https://github.com/conradolandia)
+* [PR 26304](https://github.com/spyder-ide/spyder/pull/26304) - PR: Make in-app appeal message follow the interface theme (Application), by [@conradolandia](https://github.com/conradolandia)
+* [PR 26293](https://github.com/spyder-ide/spyder/pull/26293) - PR: Improve option to change close tabs button position (Preferences), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26285](https://github.com/spyder-ide/spyder/pull/26285) - PR: Remove using environment variables for kernel configuration (IPython console), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26276](https://github.com/spyder-ide/spyder/pull/26276) - PR: Fix issue where assets could not be uploaded (Installers), by [@mrclary](https://github.com/mrclary)
+* [PR 26247](https://github.com/spyder-ide/spyder/pull/26247) - PR: Improve the Browse tabs menu for many open files (Editor), by [@SimpleZion](https://github.com/SimpleZion) ([25775](https://github.com/spyder-ide/spyder/issues/25775))
+* [PR 26200](https://github.com/spyder-ide/spyder/pull/26200) - PR: Allow users to configure the close button position of tabs, by [@athompson673](https://github.com/athompson673) ([26148](https://github.com/spyder-ide/spyder/issues/26148))
+
+In this release 14 pull requests were closed.
+
+----
+
+## Version 6.2.0a2 (2026-08-19)
+
+### Issues Closed
+
+* [Issue 26259](https://github.com/spyder-ide/spyder/issues/26259) - Windows installer errors due to new constructor version and post install script handling ([PR 26264](https://github.com/spyder-ide/spyder/pull/26264) by [@mrclary](https://github.com/mrclary))
+* [Issue 26201](https://github.com/spyder-ide/spyder/issues/26201) - Build installers with Python 3.13 ([PR 26202](https://github.com/spyder-ide/spyder/pull/26202) by [@mrclary](https://github.com/mrclary))
+* [Issue 25767](https://github.com/spyder-ide/spyder/issues/25767) - macOS Standalone Installer (6.1.3) fails on Apple Silicon: postinstall: chown: ~/.conda/environments.txt: Operation not permitted ([PR 26205](https://github.com/spyder-ide/spyder/pull/26205) by [@mrclary](https://github.com/mrclary))
+* [Issue 25534](https://github.com/spyder-ide/spyder/issues/25534) - Add “Export to RTF” option for code editor with syntax highlighting ([PR 25552](https://github.com/spyder-ide/spyder/pull/25552) by [@athompson673](https://github.com/athompson673))
+* [Issue 24825](https://github.com/spyder-ide/spyder/issues/24825) - Spyder segfaults when using PySide6 6.9 with message "Signal source has been deleted" ([PR 25422](https://github.com/spyder-ide/spyder/pull/25422) by [@larsoner](https://github.com/larsoner))
+* [Issue 22617](https://github.com/spyder-ide/spyder/issues/22617) - Feature request: Being able to export dataframes to excel/csv from Variable Explorer ([PR 26125](https://github.com/spyder-ide/spyder/pull/26125) by [@reachout-sreeram](https://github.com/reachout-sreeram))
+* [Issue 21389](https://github.com/spyder-ide/spyder/issues/21389) - Sign our Windows installer ([PR 26244](https://github.com/spyder-ide/spyder/pull/26244) by [@mrclary](https://github.com/mrclary))
+
+In this release 7 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 26274](https://github.com/spyder-ide/spyder/pull/26274) - PR: Update user facing changelog with changes added in 6.2.0a2, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26271](https://github.com/spyder-ide/spyder/pull/26271) - PR: Enable Chromium developer tools for web widgets, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26266](https://github.com/spyder-ide/spyder/pull/26266) - PR: Setup keychain before creating installer to fix signing (Installers), by [@mrclary](https://github.com/mrclary)
+* [PR 26264](https://github.com/spyder-ide/spyder/pull/26264) - PR: Use NSIS template to launch Spyder after installer completes, by [@mrclary](https://github.com/mrclary) ([26259](https://github.com/spyder-ide/spyder/issues/26259))
+* [PR 26262](https://github.com/spyder-ide/spyder/pull/26262) - PR: Use default new theme in case users have set one of the old ones (Utils), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26253](https://github.com/spyder-ide/spyder/pull/26253) - PR: Make css from Help match the application theme, by [@conradolandia](https://github.com/conradolandia)
+* [PR 26244](https://github.com/spyder-ide/spyder/pull/26244) - PR: Sign Windows installer, by [@mrclary](https://github.com/mrclary) ([21389](https://github.com/spyder-ide/spyder/issues/21389))
+* [PR 26243](https://github.com/spyder-ide/spyder/pull/26243) - PR: Fix files being marked as modified when they are not (Editor), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26205](https://github.com/spyder-ide/spyder/pull/26205) - PR: Update constructor to version 3.16 (Installers), by [@mrclary](https://github.com/mrclary) ([25767](https://github.com/spyder-ide/spyder/issues/25767))
+* [PR 26203](https://github.com/spyder-ide/spyder/pull/26203) - PR: Fix `test_completions` for Python 3.13 and Jedi 0.20, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26202](https://github.com/spyder-ide/spyder/pull/26202) - PR: Build installers and subrepos with Python 3.13, by [@mrclary](https://github.com/mrclary) ([26201](https://github.com/spyder-ide/spyder/issues/26201))
+* [PR 26171](https://github.com/spyder-ide/spyder/pull/26171) - PR: Move most jobs from Python 3.12 to 3.13 (CI), by [@dalthviz](https://github.com/dalthviz)
+* [PR 26159](https://github.com/spyder-ide/spyder/pull/26159) - PR: Remove dependency on `importlib-metadata`, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26125](https://github.com/spyder-ide/spyder/pull/26125) - PR: Add export option to `DataFrameEditor` to save dataframes to CSV, Excel or Json (Variable Explorer), by [@reachout-sreeram](https://github.com/reachout-sreeram) ([22617](https://github.com/spyder-ide/spyder/issues/22617))
+* [PR 26042](https://github.com/spyder-ide/spyder/pull/26042) - PR: Add partial edits support in `CodeEditor` with LSP integration, by [@hlouzada](https://github.com/hlouzada)
+* [PR 25552](https://github.com/spyder-ide/spyder/pull/25552) - PR: Add the ability to copy text and export files with syntax highlighting (Editor), by [@athompson673](https://github.com/athompson673) ([25534](https://github.com/spyder-ide/spyder/issues/25534))
+* [PR 25422](https://github.com/spyder-ide/spyder/pull/25422) - PR: Add support and testing for PySide6 6.9+, by [@larsoner](https://github.com/larsoner) ([24825](https://github.com/spyder-ide/spyder/issues/24825))
+
+In this release 17 pull requests were closed.
+
+----
+
+## Version 6.2.0a1 (2026-07-09)
+
+### Issues Closed
+
+* [Issue 26016](https://github.com/spyder-ide/spyder/issues/26016) - Missing collapse arrow icon when folding all sections ([PR 26019](https://github.com/spyder-ide/spyder/pull/26019) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25844](https://github.com/spyder-ide/spyder/issues/25844) - No "Close all" button for numerous Variable Explorer viewer windows ([PR 25906](https://github.com/spyder-ide/spyder/pull/25906) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25106](https://github.com/spyder-ide/spyder/issues/25106) - Polars series are not supported in the Variable Explorer ([PR 25707](https://github.com/spyder-ide/spyder/pull/25707) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 24949](https://github.com/spyder-ide/spyder/issues/24949) - Feature request: Add functionality (and shortcut) to create new Markdown cells ([PR 25791](https://github.com/spyder-ide/spyder/pull/25791) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 6810](https://github.com/spyder-ide/spyder/issues/6810) - Code un/folding with a keyboard shortcut ([PR 25868](https://github.com/spyder-ide/spyder/pull/25868) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 3768](https://github.com/spyder-ide/spyder/issues/3768) - Support UI themes for the entire interface ([PR 26012](https://github.com/spyder-ide/spyder/pull/26012) by [@conradolandia](https://github.com/conradolandia))
+* [Issue 1585](https://github.com/spyder-ide/spyder/issues/1585) - Syntax coloring of operators, brackets, parentheses etc. ([PR 25805](https://github.com/spyder-ide/spyder/pull/25805) by [@jsbautista](https://github.com/jsbautista))
+
+In this release 7 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 26156](https://github.com/spyder-ide/spyder/pull/26156) - PR: Update core dependencies for 6.2.0a1 and bump IPython requirement to 9.15.0+, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26155](https://github.com/spyder-ide/spyder/pull/26155) - PR: Update user facing changelog with changes added in 6.2.0a1, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26142](https://github.com/spyder-ide/spyder/pull/26142) - PR: Drop support for Python 3.9 and 3.10, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26137](https://github.com/spyder-ide/spyder/pull/26137) - PR: Support IPykernel 7 (<7.3.0), by [@dalthviz](https://github.com/dalthviz) ([](https://github.com/tests/issues/))
+* [PR 26019](https://github.com/spyder-ide/spyder/pull/26019) - PR: Show collapse icon when folding all sections (Editor), by [@jsbautista](https://github.com/jsbautista) ([26016](https://github.com/spyder-ide/spyder/issues/26016))
+* [PR 26012](https://github.com/spyder-ide/spyder/pull/26012) - PR: Add support for interface themes, by [@conradolandia](https://github.com/conradolandia) ([3768](https://github.com/spyder-ide/spyder/issues/3768))
+* [PR 25937](https://github.com/spyder-ide/spyder/pull/25937) - PR: Use `pygls` for json-rpc language client and add support for `lsprotocol` (Completions), by [@hlouzada](https://github.com/hlouzada)
+* [PR 25918](https://github.com/spyder-ide/spyder/pull/25918) - PR: Several fixes & improvements to the plugin registry, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25906](https://github.com/spyder-ide/spyder/pull/25906) - PR: Add `Close all` button to Variable Explorer editors, by [@jsbautista](https://github.com/jsbautista) ([25844](https://github.com/spyder-ide/spyder/issues/25844))
+* [PR 25868](https://github.com/spyder-ide/spyder/pull/25868) - PR: Add actions and shortcuts for code folding (Editor), by [@jsbautista](https://github.com/jsbautista) ([6810](https://github.com/spyder-ide/spyder/issues/6810))
+* [PR 25855](https://github.com/spyder-ide/spyder/pull/25855) - PR: Add a `Close all viewers` action to the Variable Explorer, by [@ReinerBRO](https://github.com/ReinerBRO)
+* [PR 25840](https://github.com/spyder-ide/spyder/pull/25840) - PR: Add support for inline completions (Editor), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25823](https://github.com/spyder-ide/spyder/pull/25823) - PR: Add initial implementation of a combobox that shows available connections (Remote client), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25805](https://github.com/spyder-ide/spyder/pull/25805) - PR: Add syntax highlighting of operators, brackets, parentheses and other symbols (Editor), by [@jsbautista](https://github.com/jsbautista) ([1585](https://github.com/spyder-ide/spyder/issues/1585))
+* [PR 25791](https://github.com/spyder-ide/spyder/pull/25791) - PR: Add API to register Editor extensions, panels and shortcuts, by [@ccordoba12](https://github.com/ccordoba12) ([24949](https://github.com/spyder-ide/spyder/issues/24949))
+* [PR 25707](https://github.com/spyder-ide/spyder/pull/25707) - PR: Support Polars series in Variable Explorer, by [@jitseniesen](https://github.com/jitseniesen) ([25106](https://github.com/spyder-ide/spyder/issues/25106))
+* [PR 25304](https://github.com/spyder-ide/spyder/pull/25304) - PR: Correct color in `interrupt and debug` icon and remove typos in some color definitions, by [@conradolandia](https://github.com/conradolandia)
+* [PR 25134](https://github.com/spyder-ide/spyder/pull/25134) - PR: Fix variable names for Spyder logo colors in dark and light mode, by [@conradolandia](https://github.com/conradolandia)
+* [PR 25077](https://github.com/spyder-ide/spyder/pull/25077) - PR: Fix some strings for translation, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24199](https://github.com/spyder-ide/spyder/pull/24199) - PR: Automatic colorization of SVG icons according to the interface theme, by [@conradolandia](https://github.com/conradolandia)
+
+In this release 20 pull requests were closed.
+
+----
+
+## Version 6.1.9 (2026-11-26)
+
+### Important fixes
+
+* Improve performance of Spyder projects with thousands of files.
+* Prevent setting a high DPI scaling factor greater than 5.0
+* Fix debugging cells when `Copy full cell contents` option is enabled.
+* Fix showing plain text docstrings in the Help pane and other user experience
+  errors in it.
+* Add support for IPython 9.18+.
+
+### API changes
+
+* Add `action_for_widget` method to `SpyderToolbar`.
+
+### Issues Closed
+
+* [Issue 26495](https://github.com/spyder-ide/spyder/issues/26495) - Limit the custom high DPI scale factor to a sane maximum ([PR 26532](https://github.com/spyder-ide/spyder/pull/26532) by [@abhiagx](https://github.com/abhiagx))
+* [Issue 26491](https://github.com/spyder-ide/spyder/issues/26491) - Go to Line item missing from main menus ([PR 26499](https://github.com/spyder-ide/spyder/pull/26499) by [@SrkianFardin25](https://github.com/SrkianFardin25))
+* [Issue 26477](https://github.com/spyder-ide/spyder/issues/26477) - IPython 9.18 changes cause exception at startup ([PR 26479](https://github.com/spyder-ide/spyder/pull/26479) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26462](https://github.com/spyder-ide/spyder/issues/26462) - Empty `Help Spyder` and `Changelog` dialogs ([PR 26475](https://github.com/spyder-ide/spyder/pull/26475) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26434](https://github.com/spyder-ide/spyder/issues/26434) - Console crashes when installing spyder with pixi ([PR 26548](https://github.com/spyder-ide/spyder/pull/26548) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26140](https://github.com/spyder-ide/spyder/issues/26140) - Error about missing `updater_stderr.log` still affecting users ([PR 26556](https://github.com/spyder-ide/spyder/pull/26556) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24594](https://github.com/spyder-ide/spyder/issues/24594) - "Debug cell" button fails when "Copy full cell code to console" option is enabled ([PR 26443](https://github.com/spyder-ide/spyder/pull/26443) by [@aws-sde](https://github.com/aws-sde))
+* [Issue 13660](https://github.com/spyder-ide/spyder/issues/13660) - Improve clarity of the dialog used by the Plot pane to save all the plots ([PR 26416](https://github.com/spyder-ide/spyder/pull/26416) by [@blair49](https://github.com/blair49))
+* [Issue 9022](https://github.com/spyder-ide/spyder/issues/9022) - Confusing Tutorial  documentation re Ctrl-Enter ([PR 26505](https://github.com/spyder-ide/spyder/pull/26505) by [@shubham069](https://github.com/shubham069))
+
+In this release 9 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 26556](https://github.com/spyder-ide/spyder/pull/26556) - PR: Don't raise errors related to reading the updater logs (Update manager), by [@ccordoba12](https://github.com/ccordoba12) ([26140](https://github.com/spyder-ide/spyder/issues/26140))
+* [PR 26554](https://github.com/spyder-ide/spyder/pull/26554) - PR: Update user facing changelog for 6.1.9, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26548](https://github.com/spyder-ide/spyder/pull/26548) - PR: Ignore kernel warning about missing SSL certificates (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([26434](https://github.com/spyder-ide/spyder/issues/26434))
+* [PR 26546](https://github.com/spyder-ide/spyder/pull/26546) - PR: Update spyder-kernels to 3.1.7 (for Spyder 6.1.9), by [@dalthviz](https://github.com/dalthviz)
+* [PR 26542](https://github.com/spyder-ide/spyder/pull/26542) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 26541](https://github.com/spyder-ide/spyder/pull/26541) - PR: Update translations for 6.1.9, by [@dalthviz](https://github.com/dalthviz)
+* [PR 26537](https://github.com/spyder-ide/spyder/pull/26537) - PR: Use `format` instead of `f-string` for translatable text (Help), by [@dalthviz](https://github.com/dalthviz)
+* [PR 26532](https://github.com/spyder-ide/spyder/pull/26532) - PR: Limit custom high DPI scale factor to 5 and accept whole numbers (Application), by [@abhiagx](https://github.com/abhiagx) ([26495](https://github.com/spyder-ide/spyder/issues/26495), [26495](https://github.com/spyder-ide/spyder/issues/26495))
+* [PR 26528](https://github.com/spyder-ide/spyder/pull/26528) - PR: Add placeholder to lineedit used when the Editor is set as source (Help), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26520](https://github.com/spyder-ide/spyder/pull/26520) - PR: Use `micromamba` to show env info in file tests (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26518](https://github.com/spyder-ide/spyder/pull/26518) - PR: Fix showing docstrings in plain text (Help), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26506](https://github.com/spyder-ide/spyder/pull/26506) - PR: Fix several issues in the Help pane, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26505](https://github.com/spyder-ide/spyder/pull/26505) - PR: Clarify the definition of cells in the Spyder tutorial (Help), by [@shubham069](https://github.com/shubham069) ([9022](https://github.com/spyder-ide/spyder/issues/9022))
+* [PR 26499](https://github.com/spyder-ide/spyder/pull/26499) - PR: Restore Go to line item in the Search menu (Editor), by [@SrkianFardin25](https://github.com/SrkianFardin25) ([26491](https://github.com/spyder-ide/spyder/issues/26491))
+* [PR 26490](https://github.com/spyder-ide/spyder/pull/26490) - PR: Shut down kernel when closing a console that warned at startup (IPython console), by [@aws-sde](https://github.com/aws-sde)
+* [PR 26479](https://github.com/spyder-ide/spyder/pull/26479) - PR: Fix tracebacks syntax highlighting for IPython 9.18+ and watcher file patterns for Watchdog 7+ (IPython console/Projects), by [@ccordoba12](https://github.com/ccordoba12) ([26477](https://github.com/spyder-ide/spyder/issues/26477))
+* [PR 26476](https://github.com/spyder-ide/spyder/pull/26476) - PR: Check that in-app appeal dialog is correctly rendered (Testing), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26475](https://github.com/spyder-ide/spyder/pull/26475) - PR: Fix rendering user-facing changelog (Application), by [@ccordoba12](https://github.com/ccordoba12) ([26462](https://github.com/spyder-ide/spyder/issues/26462))
+* [PR 26472](https://github.com/spyder-ide/spyder/pull/26472) - PR: Prevent error when `CodeEditor` is removed while updating scrollflags (Editor), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26451](https://github.com/spyder-ide/spyder/pull/26451) - PR: Use native Windows memory query for status updates (Utils), by [@SimpleZion](https://github.com/SimpleZion)
+* [PR 26443](https://github.com/spyder-ide/spyder/pull/26443) - PR: Fix debugging cells when "Copy full cell contents" is enabled, by [@aws-sde](https://github.com/aws-sde) ([24594](https://github.com/spyder-ide/spyder/issues/24594))
+* [PR 26442](https://github.com/spyder-ide/spyder/pull/26442) - PR: Pass line number to external editor of Internal console, by [@kayaal34](https://github.com/kayaal34)
+* [PR 26438](https://github.com/spyder-ide/spyder/pull/26438) - PR: Fix error with Find/Replace widget after its editor is deleted, by [@andfoy](https://github.com/andfoy)
+* [PR 26436](https://github.com/spyder-ide/spyder/pull/26436) - PR: Make watcher's scandir filter less expensive (Projects), by [@eendebakpt](https://github.com/eendebakpt)
+* [PR 26416](https://github.com/spyder-ide/spyder/pull/26416) - PR: Change accept button label of 'Save all figures' dialog to be clearer (Plots), by [@blair49](https://github.com/blair49) ([13660](https://github.com/spyder-ide/spyder/issues/13660))
+
+In this release 25 pull requests were closed.
+
+----
+
+## Version 6.1.8 (2026-10-21)
+
+### Important fixes
+
+* Fix error that didn't allow Spyder to start on Windows environments that block
+  loading user fonts.
+* Restore preserving permissions when saving files on Windows (that was broken
+  since version 6.1.4).
+* Fix tabs to spaces conversion in the Editor.
+* Make drag and drop of files to the Variable Explorer work when it's empty.
+* Change shortcuts to switch between IPython consoles to `Ctrl/Cmd+Alt+Right/Left`
+  because the previous ones didn't work on macOS.
+
+### Issues Closed
+
+* [Issue 26382](https://github.com/spyder-ide/spyder/issues/26382) - IndexError when trying to save all files in the Editor when an untitled one is given the name of another that is already open ([PR 26388](https://github.com/spyder-ide/spyder/pull/26388) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26367](https://github.com/spyder-ide/spyder/issues/26367) - Loading the source code file doesn't work in Online Help on Windows ([PR 26383](https://github.com/spyder-ide/spyder/pull/26383) by [@huili0423](https://github.com/huili0423))
+* [Issue 26342](https://github.com/spyder-ide/spyder/issues/26342) - TypeError when trying to get Spyder conda channel ([PR 26350](https://github.com/spyder-ide/spyder/pull/26350) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26315](https://github.com/spyder-ide/spyder/issues/26315) - Inherited NTFS permissions are removed when saving a file since Spyder 6.1.4 ([PR 26363](https://github.com/spyder-ide/spyder/pull/26363) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26309](https://github.com/spyder-ide/spyder/issues/26309) - `TypeError: unable to convert a C++ 'MimeDataSelection' instance to a Python object` when using arrows on keyboard ([PR 26325](https://github.com/spyder-ide/spyder/pull/26325) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 26289](https://github.com/spyder-ide/spyder/issues/26289) - Spyder fails to start because `spyder.ttf` can't be installed system-wide in restricted Windows environment ([PR 26409](https://github.com/spyder-ide/spyder/pull/26409) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26257](https://github.com/spyder-ide/spyder/issues/26257) - Convert tabs to spaces doesn't work ([PR 26337](https://github.com/spyder-ide/spyder/pull/26337) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 26143](https://github.com/spyder-ide/spyder/issues/26143) - FontError list of missing fonts is incomplete ([PR 26409](https://github.com/spyder-ide/spyder/pull/26409) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25298](https://github.com/spyder-ide/spyder/issues/25298) - Error from the FindReplace widget when closing a project ([PR 26343](https://github.com/spyder-ide/spyder/pull/26343) by [@aws-sde](https://github.com/aws-sde))
+* [Issue 13606](https://github.com/spyder-ide/spyder/issues/13606) - Fix keyboard shortcut to switch IPython console tabs on macOS ([PR 26407](https://github.com/spyder-ide/spyder/pull/26407) by [@susan-cheng](https://github.com/susan-cheng))
+
+In this release 10 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 26428](https://github.com/spyder-ide/spyder/pull/26428) - PR: Update user facing changelog for 6.1.8, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26409](https://github.com/spyder-ide/spyder/pull/26409) - PR: Remove `spyder.ttf` iconic font, by [@ccordoba12](https://github.com/ccordoba12) ([26289](https://github.com/spyder-ide/spyder/issues/26289), [26143](https://github.com/spyder-ide/spyder/issues/26143))
+* [PR 26407](https://github.com/spyder-ide/spyder/pull/26407) - PR: Change default keyboard shortcuts to switch IPython console tabs, by [@susan-cheng](https://github.com/susan-cheng) ([13606](https://github.com/spyder-ide/spyder/issues/13606))
+* [PR 26405](https://github.com/spyder-ide/spyder/pull/26405) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 26404](https://github.com/spyder-ide/spyder/pull/26404) - PR: Update translations for 6.1.8, by [@dalthviz](https://github.com/dalthviz)
+* [PR 26395](https://github.com/spyder-ide/spyder/pull/26395) - PR: Fix some Qt6/PySide6 issues, by [@rear1019](https://github.com/rear1019)
+* [PR 26394](https://github.com/spyder-ide/spyder/pull/26394) - PR: Fix drag & drop of files on empty Variable Explorer, by [@rear1019](https://github.com/rear1019)
+* [PR 26393](https://github.com/spyder-ide/spyder/pull/26393) - PR: Fix and simplify input processing in 'Go to line' dialog (Editor), by [@rear1019](https://github.com/rear1019)
+* [PR 26392](https://github.com/spyder-ide/spyder/pull/26392) - PR: Various minor fixes, by [@rear1019](https://github.com/rear1019)
+* [PR 26388](https://github.com/spyder-ide/spyder/pull/26388) - PR: Fix error in save all functionality when the current number of files changes (Editor), by [@ccordoba12](https://github.com/ccordoba12) ([26382](https://github.com/spyder-ide/spyder/issues/26382))
+* [PR 26383](https://github.com/spyder-ide/spyder/pull/26383) - PR: Fix source file links in Online Help on Windows, by [@huili0423](https://github.com/huili0423) ([26367](https://github.com/spyder-ide/spyder/issues/26367))
+* [PR 26373](https://github.com/spyder-ide/spyder/pull/26373) - PR: Revise AI policy & move AGENTS.md to AI_POLICY.md, by [@CAM-Gerlach](https://github.com/CAM-Gerlach) ([26372](https://github.com/spyder-ide/spyder/issues/26372))
+* [PR 26368](https://github.com/spyder-ide/spyder/pull/26368) - PR: Update Contrib Guide & add AGENTS.md with AI usage policy, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 26363](https://github.com/spyder-ide/spyder/pull/26363) - PR: Preserve file permissions on Windows when doing atomic writes (Utils), by [@ccordoba12](https://github.com/ccordoba12) ([26315](https://github.com/spyder-ide/spyder/issues/26315))
+* [PR 26360](https://github.com/spyder-ide/spyder/pull/26360) - PR: Fix typo and remove word wrapping in a label (Remote client), by [@conradolandia](https://github.com/conradolandia)
+* [PR 26350](https://github.com/spyder-ide/spyder/pull/26350) - PR: Prevent additional errors in `get_spyder_conda_channel` (Utils), by [@ccordoba12](https://github.com/ccordoba12) ([26342](https://github.com/spyder-ide/spyder/issues/26342))
+* [PR 26343](https://github.com/spyder-ide/spyder/pull/26343) - PR: Disconnect `FindReplace` from its editor when it's unset (Widgets), by [@aws-sde](https://github.com/aws-sde) ([25298](https://github.com/spyder-ide/spyder/issues/25298))
+* [PR 26337](https://github.com/spyder-ide/spyder/pull/26337) - PR: Fix tabs to spaces conversion (Editor), by [@jsbautista](https://github.com/jsbautista) ([26257](https://github.com/spyder-ide/spyder/issues/26257))
+* [PR 26325](https://github.com/spyder-ide/spyder/pull/26325) - PR: Disable `QVariant` auto-conversion to prevent `inputMethodQuery` `TypeError` (Editor/PyQt6), by [@dalthviz](https://github.com/dalthviz) ([26309](https://github.com/spyder-ide/spyder/issues/26309))
+* [PR 26318](https://github.com/spyder-ide/spyder/pull/26318) - PR: Improve layout of user facing changelog shown after updates (Application), by [@conradolandia](https://github.com/conradolandia)
+* [PR 26313](https://github.com/spyder-ide/spyder/pull/26313) - PR: Remove unreachable second `BackgroundRole` branch in dataframe editor (Variable Explorer), by [@darkdi](https://github.com/darkdi)
+* [PR 26305](https://github.com/spyder-ide/spyder/pull/26305) - PR: Skip `test_single_instance_and_edit_magic` with IPython 9.17.0 and fix Windows/Conda CIs, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26303](https://github.com/spyder-ide/spyder/pull/26303) - PR: Simplify `range` calls by removing redundant start arguments, by [@IamRezaMousavi](https://github.com/IamRezaMousavi)
+
+In this release 23 pull requests were closed.
+
+----
+
+## Version 6.1.7 (2026-08-27)
+
+### New features
+
+* Increase threshold to warn users when an array or dataframe is too big to be
+  viewed in the Variable Explorer. The new limit is 50 million elements.
+
+### Important fixes
+
+* Fix formatting and linting with Ruff.
+* Fix warning to tell users that an array or dataframe is too big to be handled
+  by the Variable Explorer.
+* Fix syntax highlighting of non-Python files in the Editor.
+* Fix crash at startup when the in-app appeal page can't be read from disk.
+* Make right-clicking on Files and Projects select the file where it's done.
+
+### Issues Closed
+
+* [Issue 26284](https://github.com/spyder-ide/spyder/issues/26284) - UnicodeDecodeError when reading appeal page from disk ([PR 26297](https://github.com/spyder-ide/spyder/pull/26297) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26235](https://github.com/spyder-ide/spyder/issues/26235) - `install_dev_repos` script is failing with `packaging` 26.3 ([PR 26239](https://github.com/spyder-ide/spyder/pull/26239) by [@mrclary](https://github.com/mrclary))
+* [Issue 26226](https://github.com/spyder-ide/spyder/issues/26226) - AttributeError on resizing window ([PR 26240](https://github.com/spyder-ide/spyder/pull/26240) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 26220](https://github.com/spyder-ide/spyder/issues/26220) - Spyder 6.1.6 fails to start when installed with uv tool install spyder (traitlets _merge error) ([PR 26221](https://github.com/spyder-ide/spyder/pull/26221) by [@tlunet](https://github.com/tlunet))
+* [Issue 26209](https://github.com/spyder-ide/spyder/issues/26209) - Files pane not selecting item when right-clicking ([PR 26229](https://github.com/spyder-ide/spyder/pull/26229) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 26138](https://github.com/spyder-ide/spyder/issues/26138) - Ruff linting does not seem to work at all ([PR 26227](https://github.com/spyder-ide/spyder/pull/26227) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 22315](https://github.com/spyder-ide/spyder/issues/22315) - "Opening this variable can be slow" is overly cautious ([PR 26199](https://github.com/spyder-ide/spyder/pull/26199) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22055](https://github.com/spyder-ide/spyder/issues/22055) - Missing indent for parameter descriptions in tooltips ([PR 26198](https://github.com/spyder-ide/spyder/pull/26198) by [@jsbautista](https://github.com/jsbautista))
+
+In this release 8 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 26299](https://github.com/spyder-ide/spyder/pull/26299) - PR: Update user facing changelog for 6.1.7, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26297](https://github.com/spyder-ide/spyder/pull/26297) - PR: Fix error when reading in-app appeal page from disk (Application), by [@ccordoba12](https://github.com/ccordoba12) ([26284](https://github.com/spyder-ide/spyder/issues/26284))
+* [PR 26296](https://github.com/spyder-ide/spyder/pull/26296) - PR: Update spyder-kernels to 3.1.6 (for Spyder 6.1.7), by [@dalthviz](https://github.com/dalthviz)
+* [PR 26287](https://github.com/spyder-ide/spyder/pull/26287) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 26286](https://github.com/spyder-ide/spyder/pull/26286) - PR: Update translations for 6.1.7 (extra strings), by [@dalthviz](https://github.com/dalthviz)
+* [PR 26282](https://github.com/spyder-ide/spyder/pull/26282) - PR: Improve messages about installing Spyder's updater (Update manager), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26280](https://github.com/spyder-ide/spyder/pull/26280) - PR: Update translations for 6.1.7, by [@dalthviz](https://github.com/dalthviz)
+* [PR 26249](https://github.com/spyder-ide/spyder/pull/26249) - PR: Fix rehighlight for the Pygments highlighter (Editor), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26240](https://github.com/spyder-ide/spyder/pull/26240) - PR: Add validation for layouts plugin when handling resize event (Mainwindow), by [@dalthviz](https://github.com/dalthviz) ([26226](https://github.com/spyder-ide/spyder/issues/26226))
+* [PR 26239](https://github.com/spyder-ide/spyder/pull/26239) - PR: Revise parsing conda requirements to get `python-lsp-server version` (CI), by [@mrclary](https://github.com/mrclary) ([26235](https://github.com/spyder-ide/spyder/issues/26235))
+* [PR 26233](https://github.com/spyder-ide/spyder/pull/26233) - PR: Fix tests due to error with latest `packaging` version (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26229](https://github.com/spyder-ide/spyder/pull/26229) - PR: Select items on right-click (Files/Projects), by [@jsbautista](https://github.com/jsbautista) ([26209](https://github.com/spyder-ide/spyder/issues/26209))
+* [PR 26227](https://github.com/spyder-ide/spyder/pull/26227) - PR: Use proper option key to enable/disable only ruff formatter (Completions/Linting), by [@dalthviz](https://github.com/dalthviz) ([26138](https://github.com/spyder-ide/spyder/issues/26138))
+* [PR 26221](https://github.com/spyder-ide/spyder/pull/26221) - PR: Remove usage of old private attribute when merging Jupyter configs (IPython console), by [@tlunet](https://github.com/tlunet) ([26220](https://github.com/spyder-ide/spyder/issues/26220))
+* [PR 26199](https://github.com/spyder-ide/spyder/pull/26199) - PR: Increase threshold to warn about large arrays/dataframes and fix error when showing its message (Variable Explorer), by [@jsbautista](https://github.com/jsbautista) ([22315](https://github.com/spyder-ide/spyder/issues/22315))
+* [PR 26198](https://github.com/spyder-ide/spyder/pull/26198) - PR: Fix rendering text with indentation in tooltips (Editor/IPython console), by [@jsbautista](https://github.com/jsbautista) ([22055](https://github.com/spyder-ide/spyder/issues/22055))
+
+In this release 16 pull requests were closed.
+
+----
+
+## Version 6.1.6 (2026-07-28)
+
+### New features
+
+* Add support for Jedi 0.20.0
+* Add support for python-lsp-server 1.15.0
+
+### Important fixes
+
+* Prevent Variable Explorer viewers for arrays and dataframes to go to the
+  background on macOS.
+* Prevent Spyder to steal focus from other applications at startup.
+* Prevent duplicate key sequences when changing shortcuts in Preferences.
+* Fix syntax highlighting of `match` and `case` builtins.
+* Fix running batch scripts with spaces in their path on Windows.
+* Fix docstring generation for nested functions.
+
+### Issues Closed
+
+* [Issue 26210](https://github.com/spyder-ide/spyder/issues/26210) - Installers are failing to build on CIs ([PR 26213](https://github.com/spyder-ide/spyder/pull/26213) by [@mrclary](https://github.com/mrclary))
+* [Issue 26173](https://github.com/spyder-ide/spyder/issues/26173) - TimeoutError when changing Matplotlib backend in Preferences ([PR 26175](https://github.com/spyder-ide/spyder/pull/26175) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26162](https://github.com/spyder-ide/spyder/issues/26162) - Running batch script on Windows fails with space in file path ([PR 26193](https://github.com/spyder-ide/spyder/pull/26193) by [@athompson673](https://github.com/athompson673))
+* [Issue 26129](https://github.com/spyder-ide/spyder/issues/26129) - Spyder updater tries to find nonexistent start menu file on Windows
+* [Issue 26119](https://github.com/spyder-ide/spyder/issues/26119) - TypeError when generating docstring for parent of nested function ([PR 26178](https://github.com/spyder-ide/spyder/pull/26178) by [@CAM-Gerlach](https://github.com/CAM-Gerlach))
+* [Issue 26111](https://github.com/spyder-ide/spyder/issues/26111) - Tooltip width inconsistencies in the Preferences window ([PR 26112](https://github.com/spyder-ide/spyder/pull/26112) by [@ProcyonLotor42](https://github.com/ProcyonLotor42))
+* [Issue 26033](https://github.com/spyder-ide/spyder/issues/26033) - Support Jedi 0.20.0 ([PR 26186](https://github.com/spyder-ide/spyder/pull/26186) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26032](https://github.com/spyder-ide/spyder/issues/26032) - When setting a Keyboard shortcut via the IDE, the key is registered twice ([PR 26106](https://github.com/spyder-ide/spyder/pull/26106) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25621](https://github.com/spyder-ide/spyder/issues/25621) - `OSError: No space left on device` when updating Spyder ([PR 26153](https://github.com/spyder-ide/spyder/pull/26153) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24231](https://github.com/spyder-ide/spyder/issues/24231) - Spyder window forces itself into foreground multiple times during startup ([PR 26109](https://github.com/spyder-ide/spyder/pull/26109) by [@reachout-sreeram](https://github.com/reachout-sreeram))
+* [Issue 22901](https://github.com/spyder-ide/spyder/issues/22901) - Variable Explorer viewers go to the background when opening them on Mac ([PR 26068](https://github.com/spyder-ide/spyder/pull/26068) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22305](https://github.com/spyder-ide/spyder/issues/22305) - Other incorrect syntax highlighting of the words "match" and "case" outside of match/case structures ([PR 26152](https://github.com/spyder-ide/spyder/pull/26152) by [@jsbautista](https://github.com/jsbautista))
+
+In this release 12 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 26213](https://github.com/spyder-ide/spyder/pull/26213) - PR: Explicitly add `conda-forge` to `condarc` channels in subrepo build workflow (Installers), by [@mrclary](https://github.com/mrclary) ([26210](https://github.com/spyder-ide/spyder/issues/26210))
+* [PR 26212](https://github.com/spyder-ide/spyder/pull/26212) - PR: Update `python-lsp-server` to 1.15.0 (for Spyder 6.1.6), by [@dalthviz](https://github.com/dalthviz)
+* [PR 26193](https://github.com/spyder-ide/spyder/pull/26193) - PR: Fix running batch files on paths with spaces (External Terminal), by [@athompson673](https://github.com/athompson673) ([26162](https://github.com/spyder-ide/spyder/issues/26162))
+* [PR 26192](https://github.com/spyder-ide/spyder/pull/26192) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 26191](https://github.com/spyder-ide/spyder/pull/26191) - PR: Update translations for 6.1.6, by [@dalthviz](https://github.com/dalthviz)
+* [PR 26186](https://github.com/spyder-ide/spyder/pull/26186) - PR: Add support for Jedi 0.20, by [@ccordoba12](https://github.com/ccordoba12) ([26033](https://github.com/spyder-ide/spyder/issues/26033))
+* [PR 26178](https://github.com/spyder-ide/spyder/pull/26178) - PR: Fix docstring generation bug with nested functions, by [@CAM-Gerlach](https://github.com/CAM-Gerlach) ([26119](https://github.com/spyder-ide/spyder/issues/26119))
+* [PR 26175](https://github.com/spyder-ide/spyder/pull/26175) - PR: Catch error when trying to get Matplotlib backend (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([26173](https://github.com/spyder-ide/spyder/issues/26173))
+* [PR 26174](https://github.com/spyder-ide/spyder/pull/26174) - PR: Clean up reference cycle in CodeEditor, by [@larsoner](https://github.com/larsoner)
+* [PR 26164](https://github.com/spyder-ide/spyder/pull/26164) - PR: Improve CI robustness, by [@larsoner](https://github.com/larsoner)
+* [PR 26153](https://github.com/spyder-ide/spyder/pull/26153) - PR: Show error message when update extraction fails due to lack of disk space (Installers), by [@jsbautista](https://github.com/jsbautista) ([25621](https://github.com/spyder-ide/spyder/issues/25621))
+* [PR 26152](https://github.com/spyder-ide/spyder/pull/26152) - PR: Fix syntax highlighting of `match` and `case` builtins, by [@jsbautista](https://github.com/jsbautista) ([22305](https://github.com/spyder-ide/spyder/issues/22305))
+* [PR 26112](https://github.com/spyder-ide/spyder/pull/26112) - PR: Add HTML markup to Preferences tooltips, by [@ProcyonLotor42](https://github.com/ProcyonLotor42) ([26111](https://github.com/spyder-ide/spyder/issues/26111))
+* [PR 26109](https://github.com/spyder-ide/spyder/pull/26109) - PR: Prevent IPython console from stealing focus during startup, by [@reachout-sreeram](https://github.com/reachout-sreeram) ([24231](https://github.com/spyder-ide/spyder/issues/24231))
+* [PR 26106](https://github.com/spyder-ide/spyder/pull/26106) - PR: Prevent duplicate key sequences from being added when entering shortcuts (Preferences), by [@jsbautista](https://github.com/jsbautista) ([26032](https://github.com/spyder-ide/spyder/issues/26032))
+* [PR 26089](https://github.com/spyder-ide/spyder/pull/26089) - PR: Prevent `NameError` when running static code analysis (Pylint), by [@M-Reimer](https://github.com/M-Reimer)
+* [PR 26068](https://github.com/spyder-ide/spyder/pull/26068) - PR: Make array and dataframe editors stay on top when open on macOS (Variable Explorer), by [@jsbautista](https://github.com/jsbautista) ([22901](https://github.com/spyder-ide/spyder/issues/22901))
+* [PR 26057](https://github.com/spyder-ide/spyder/pull/26057) - PR: Improve UI of shortcuts summary dialog, by [@jsbautista](https://github.com/jsbautista)
+
+In this release 18 pull requests were closed.
+
+----
+
+## Version 6.1.5 (2026-06-26)
+
+### New features
+
+* Add support to use Ruff as code formatter in
+  `Preferences > Completion and linting > Code formatting`.
+
+### Important fixes
+
+* Make the IPython console work for Pixi global environments.
+* Increase max number of plots in the Plots pane to 10,000. Also, show message
+  when that number is reached.
+* Correctly show signatures with type annotations in the Help pane.
+* Fix hard crash when restarting the kernel of related IPython consoles.
+* Several fixes to the update process of the standalone installers.
+
+### API changes
+
+* Add `SHOW_INFO_MESSAGE` and `set_info_message` to `PluginMainWidget` to show
+  informative messages in dockable plugins.
+
+### Issues Closed
+
+* [Issue 26108](https://github.com/spyder-ide/spyder/issues/26108) - Error output when updating from 6.1.4 to 6.1.5rc1 on Windows while Spyder is closing
+* [Issue 26088](https://github.com/spyder-ide/spyder/issues/26088) - Error when copying array of strings in Variable explorer ([PR 26090](https://github.com/spyder-ide/spyder/pull/26090) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 26063](https://github.com/spyder-ide/spyder/issues/26063) - SSLError when trying to download `spyder-updater.zip` ([PR 26065](https://github.com/spyder-ide/spyder/pull/26065) by [@mrclary](https://github.com/mrclary))
+* [Issue 26052](https://github.com/spyder-ide/spyder/issues/26052) - Spyder segfaults at startup with `fontconfig` 2.18 when using Conda-forge packages
+* [Issue 26031](https://github.com/spyder-ide/spyder/issues/26031) - SyntaxError when starting the kernel in Spyder 6.1.4 standalone Windows installer
+* [Issue 25980](https://github.com/spyder-ide/spyder/issues/25980) - Viewing plot triggers error ([PR 25998](https://github.com/spyder-ide/spyder/pull/25998) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25938](https://github.com/spyder-ide/spyder/issues/25938) - Spyder fails to launch kernel for pixi environments when `PIXI_HOME` is set ([PR 25946](https://github.com/spyder-ide/spyder/pull/25946) by [@saaketp](https://github.com/saaketp))
+* [Issue 25931](https://github.com/spyder-ide/spyder/issues/25931) - Plugins disabling/enabling related issues ([PR 25942](https://github.com/spyder-ide/spyder/pull/25942) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25915](https://github.com/spyder-ide/spyder/issues/25915) - `-FilePath` error message when attempting to update just installed and auto launched Spyder from Windows installer ([PR 25985](https://github.com/spyder-ide/spyder/pull/25985) by [@mrclary](https://github.com/mrclary))
+* [Issue 25911](https://github.com/spyder-ide/spyder/issues/25911) - Can the maximum number of plots be increased? ([PR 25987](https://github.com/spyder-ide/spyder/pull/25987) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25794](https://github.com/spyder-ide/spyder/issues/25794) - pytest 9 incompatible with fixtures ([PR 25932](https://github.com/spyder-ide/spyder/pull/25932) by [@officialasishkumar](https://github.com/officialasishkumar))
+* [Issue 25735](https://github.com/spyder-ide/spyder/issues/25735) - Error when trying to read updater logs ([PR 25933](https://github.com/spyder-ide/spyder/pull/25933) by [@officialasishkumar](https://github.com/officialasishkumar))
+* [Issue 25677](https://github.com/spyder-ide/spyder/issues/25677) - Weird button appears on top of console when Status bar is disabled  ([PR 25942](https://github.com/spyder-ide/spyder/pull/25942) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25399](https://github.com/spyder-ide/spyder/issues/25399) - Pixi global environment can't open its own internal kernel. ([PR 26079](https://github.com/spyder-ide/spyder/pull/26079) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23973](https://github.com/spyder-ide/spyder/issues/23973) - Spyder crashes when restarting kernel with two consoles ([PR 25984](https://github.com/spyder-ide/spyder/pull/25984) by [@mrclary](https://github.com/mrclary))
+* [Issue 23138](https://github.com/spyder-ide/spyder/issues/23138) - Fix symbol switcher opening behavior, which moves the cursor to first symbol of the file ([PR 25926](https://github.com/spyder-ide/spyder/pull/25926) by [@hprodh](https://github.com/hprodh))
+* [Issue 22639](https://github.com/spyder-ide/spyder/issues/22639) - AttributeError when calling switch_to_plugin ([PR 26044](https://github.com/spyder-ide/spyder/pull/26044) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 22249](https://github.com/spyder-ide/spyder/issues/22249) - Verbose type annotations in help panel ([PR 25747](https://github.com/spyder-ide/spyder/pull/25747) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 21357](https://github.com/spyder-ide/spyder/issues/21357) - [Feature Request]: AutoFormat using Ruff ([PR 25725](https://github.com/spyder-ide/spyder/pull/25725) by [@rear1019](https://github.com/rear1019))
+* [Issue 13118](https://github.com/spyder-ide/spyder/issues/13118) - Editor scrollbar covers class and function selector; console scrollbar covers console pane ([PR 25873](https://github.com/spyder-ide/spyder/pull/25873) by [@mrclary](https://github.com/mrclary))
+
+In this release 20 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 26120](https://github.com/spyder-ide/spyder/pull/26120) - PR: Add new features/important fixes for 6.1.5 user facing changelog, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26117](https://github.com/spyder-ide/spyder/pull/26117) - PR: Fix in-app appeal report button on Mac and Windows (Application), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26115](https://github.com/spyder-ide/spyder/pull/26115) - PR: Update translations from Crowdin (new translations), by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 26113](https://github.com/spyder-ide/spyder/pull/26113) - PR: Add "2025 Report" button to in-app appeal message (Application), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26107](https://github.com/spyder-ide/spyder/pull/26107) - PR: Update core dependencies for 6.1.5, by [@dalthviz](https://github.com/dalthviz)
+* [PR 26102](https://github.com/spyder-ide/spyder/pull/26102) - PR: Avoid reshaping arrays in place when instantiating `ArrayEditor` for Numpy 2.5+, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26101](https://github.com/spyder-ide/spyder/pull/26101) - PR: Fix setting max number of plots through the UI and a couple of regressions in the switcher, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26097](https://github.com/spyder-ide/spyder/pull/26097) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 26096](https://github.com/spyder-ide/spyder/pull/26096) - PR: Update translations for 6.1.5, by [@dalthviz](https://github.com/dalthviz)
+* [PR 26090](https://github.com/spyder-ide/spyder/pull/26090) - PR: Fix copying string, bytes, object and bool arrays in Array editor (Variable Explorer), by [@ccordoba12](https://github.com/ccordoba12) ([26088](https://github.com/spyder-ide/spyder/issues/26088))
+* [PR 26079](https://github.com/spyder-ide/spyder/pull/26079) - PR: Fix kernel activation for Pixi global environments (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([25399](https://github.com/spyder-ide/spyder/issues/25399))
+* [PR 26065](https://github.com/spyder-ide/spyder/pull/26065) - PR: Add handling for `requests` related errors when updating Spyder-updater, by [@mrclary](https://github.com/mrclary) ([26063](https://github.com/spyder-ide/spyder/issues/26063))
+* [PR 26053](https://github.com/spyder-ide/spyder/pull/26053) - PR: Fix error when trying to format code and make Black the default formatter (Editor/Completions), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 26044](https://github.com/spyder-ide/spyder/pull/26044) - PR: Handle Layouts plugin being `None` when calling `switch_to_plugin` (Main window), by [@dalthviz](https://github.com/dalthviz) ([22639](https://github.com/spyder-ide/spyder/issues/22639))
+* [PR 25998](https://github.com/spyder-ide/spyder/pull/25998) - PR: Fix error when clicking on a thumbnail (Plots), by [@ccordoba12](https://github.com/ccordoba12) ([25980](https://github.com/spyder-ide/spyder/issues/25980))
+* [PR 25987](https://github.com/spyder-ide/spyder/pull/25987) - PR: Increase maximum number of plots and show message when it's been reached (Plots), by [@jsbautista](https://github.com/jsbautista) ([25911](https://github.com/spyder-ide/spyder/issues/25911))
+* [PR 25986](https://github.com/spyder-ide/spyder/pull/25986) - PR: Update Github actions (CI), by [@mrclary](https://github.com/mrclary)
+* [PR 25985](https://github.com/spyder-ide/spyder/pull/25985) - PR: Fix issue where `powershell` is not found by Spyder on initial launch from installer, by [@mrclary](https://github.com/mrclary) ([25915](https://github.com/spyder-ide/spyder/issues/25915))
+* [PR 25984](https://github.com/spyder-ide/spyder/pull/25984) - PR: Fix hard crash when restarting kernel of related clients (IPython console), by [@mrclary](https://github.com/mrclary) ([23973](https://github.com/spyder-ide/spyder/issues/23973))
+* [PR 25959](https://github.com/spyder-ide/spyder/pull/25959) - PR: Fix errors with splits in Editor windows & other fixes, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25946](https://github.com/spyder-ide/spyder/pull/25946) - PR: Update `find_pixi` logic to use `$PIXI_HOME/bin/pixi` as the pixi executable (Utils), by [@saaketp](https://github.com/saaketp) ([25938](https://github.com/spyder-ide/spyder/issues/25938))
+* [PR 25942](https://github.com/spyder-ide/spyder/pull/25942) - PR: Fix errors when disabling several plugins, by [@ccordoba12](https://github.com/ccordoba12) ([25931](https://github.com/spyder-ide/spyder/issues/25931), [25677](https://github.com/spyder-ide/spyder/issues/25677))
+* [PR 25933](https://github.com/spyder-ide/spyder/pull/25933) - PR: Handle missing updater logs on Windows (Update manager), by [@officialasishkumar](https://github.com/officialasishkumar) ([25735](https://github.com/spyder-ide/spyder/issues/25735))
+* [PR 25932](https://github.com/spyder-ide/spyder/pull/25932) - PR: Support dynamic plugin fixtures with pytest 9, by [@officialasishkumar](https://github.com/officialasishkumar) ([25794](https://github.com/spyder-ide/spyder/issues/25794))
+* [PR 25930](https://github.com/spyder-ide/spyder/pull/25930) - PR: Revert multicursor addition on changing direction (up/down) with keyboard shortcuts (Editor), by [@hprodh](https://github.com/hprodh)
+* [PR 25926](https://github.com/spyder-ide/spyder/pull/25926) - PR: Prevent symbol switcher from moving view in Editor on opening, by [@hprodh](https://github.com/hprodh) ([23138](https://github.com/spyder-ide/spyder/issues/23138))
+* [PR 25921](https://github.com/spyder-ide/spyder/pull/25921) - PR: Wrap text in tooltips shown in Preferences, by [@jsbautista](https://github.com/jsbautista)
+* [PR 25873](https://github.com/spyder-ide/spyder/pull/25873) - PR: Only increase scrollflag width for macOS when not launched through an application bundle (Editor), by [@mrclary](https://github.com/mrclary) ([13118](https://github.com/spyder-ide/spyder/issues/13118))
+* [PR 25747](https://github.com/spyder-ide/spyder/pull/25747) - PR: Fix showing signatures with type annotations in Help pane, by [@jsbautista](https://github.com/jsbautista) ([22249](https://github.com/spyder-ide/spyder/issues/22249))
+* [PR 25725](https://github.com/spyder-ide/spyder/pull/25725) - PR: Add support for ruff formatter (Editor/Completions), by [@rear1019](https://github.com/rear1019) ([21357](https://github.com/spyder-ide/spyder/issues/21357))
+
+In this release 30 pull requests were closed.
+
+----
+
+## Version 6.1.4 (2026-04-06)
+
+### New features
+
+* Add option to disable `Enter` for accepting code completions in the Editor.
+  The option is available in `Preferences > Completion and linting > General`.
+* Support SSH config files to create connections in
+  `Tools > Manage remote connections`.
+* Add support to delete, upload and download multiple files when working with
+  remote filesystems in Files.
+* Add button to Files to go to the directory of the current file in the Editor.
+
+### Important fixes
+
+* Docstring generation has been massively overhauled to:
+    * Parse and incorporate the sections of the function's existing docstring.
+    * Support generating return types from the function body for Sphinxdoc.
+    * Fix dozens of bugs and limitations with the existing docstring generation.
+    * Resolve numerous formatting issues and follow the relevant specifications.
+* Default shortcut for docstring generation was changed to `Ctrl/Cmd+Alt+Shift+D`
+  to avoid a conflict on macOS.
+* Allow macOS standalone app to access the microphone and camera.
+* Include `pyarrow` in the standalone installers to allow viewing dataframes
+  created with Pandas 3.0+.
+* Remove the deprecated `atomicwrites` package as a dependency.
+* Constraint `chardet` version for licensing reasons in the standalone installers
+  and fix compatibility with its latest versions.
+* Several fixes for remote connections:
+    * Fix errors when stopping SSH connections.
+    * Fix some misspelling in error messages.
+    * Handle keyring backend load failures on Linux.
+    * Fix connections to JupyterHub servers.
+
+### API changes
+
+* Add `remove_item_from_menu` method to `SpyderMenuMixin`.
+
+### Issues Closed
+
+* [Issue 25894](https://github.com/spyder-ide/spyder/issues/25894) - Error on closing list/dict editor ([PR 25896](https://github.com/spyder-ide/spyder/pull/25896) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25826](https://github.com/spyder-ide/spyder/issues/25826) - Add "Go to file" button in File pane ([PR 25832](https://github.com/spyder-ide/spyder/pull/25832) by [@skjerns](https://github.com/skjerns))
+* [Issue 25815](https://github.com/spyder-ide/spyder/issues/25815) - Error starting the kernel due to `NUMEXPR_MAX_THREADS` message ([PR 25833](https://github.com/spyder-ide/spyder/pull/25833) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25793](https://github.com/spyder-ide/spyder/issues/25793) - Keyboard shortcuts that conflict with Find/replace ones are set incorrectly ([PR 25806](https://github.com/spyder-ide/spyder/pull/25806) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25782](https://github.com/spyder-ide/spyder/issues/25782) - Spyder fails with Chardet 7.0 ([PR 25785](https://github.com/spyder-ide/spyder/pull/25785) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25743](https://github.com/spyder-ide/spyder/issues/25743) - Encasing 3+ lines in matched delimiters moves cursor ([PR 25753](https://github.com/spyder-ide/spyder/pull/25753) by [@athompson673](https://github.com/athompson673))
+* [Issue 25739](https://github.com/spyder-ide/spyder/issues/25739) - Cursor is not placed in the text box when creating a new Python file ([PR 25768](https://github.com/spyder-ide/spyder/pull/25768) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25737](https://github.com/spyder-ide/spyder/issues/25737) - Group id (gid) of a file modified when opened in Spyder and saved ([PR 25792](https://github.com/spyder-ide/spyder/pull/25792) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 25736](https://github.com/spyder-ide/spyder/issues/25736) - Editor incorrectly renames file when renaming folder if the file name starts with the folder name ([PR 25750](https://github.com/spyder-ide/spyder/pull/25750) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25635](https://github.com/spyder-ide/spyder/issues/25635) - Error when trying to save a secure config on Linux when using the remote connections dialog ([PR 25877](https://github.com/spyder-ide/spyder/pull/25877) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25605](https://github.com/spyder-ide/spyder/issues/25605) - Undocked Editor gets behind main window when showing a tooltip ([PR 25841](https://github.com/spyder-ide/spyder/pull/25841) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 25439](https://github.com/spyder-ide/spyder/issues/25439) - Spyder 6.1.0 does not always update variables in the Variable Explorer ([PR 25917](https://github.com/spyder-ide/spyder/pull/25917) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 25373](https://github.com/spyder-ide/spyder/issues/25373) - Menu related error when installing 6.1.1rc1 on macOS
+* [Issue 25198](https://github.com/spyder-ide/spyder/issues/25198) - `Esc` key no longer triggers spyder-vim focus after multi-cursor support merge ([PR 25892](https://github.com/spyder-ide/spyder/pull/25892) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24689](https://github.com/spyder-ide/spyder/issues/24689) - `atomicwrites` is deprecated ([PR 24698](https://github.com/spyder-ide/spyder/pull/24698) by [@mathstuf](https://github.com/mathstuf))
+* [Issue 24040](https://github.com/spyder-ide/spyder/issues/24040) - Generated docstrings do not follow style-guides and do not pass linting (numpydoc) ([PR 25558](https://github.com/spyder-ide/spyder/pull/25558) by [@CAM-Gerlach](https://github.com/CAM-Gerlach))
+* [Issue 23850](https://github.com/spyder-ide/spyder/issues/23850) - Pandas 3 optionally requires pyarrow and it's not part of Spyder installers ([PR 25821](https://github.com/spyder-ide/spyder/pull/25821) by [@mrclary](https://github.com/mrclary))
+* [Issue 23299](https://github.com/spyder-ide/spyder/issues/23299) - KeyError when trying to run code is still present in 6.0.3 ([PR 25726](https://github.com/spyder-ide/spyder/pull/25726) by [@rear1019](https://github.com/rear1019))
+* [Issue 23206](https://github.com/spyder-ide/spyder/issues/23206) - Spyder on macOS Not Prompting for Microphone Permissions
+* [Issue 22464](https://github.com/spyder-ide/spyder/issues/22464) - Feature request: support openssh config files for remote connections ([PR 24343](https://github.com/spyder-ide/spyder/pull/24343) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 22043](https://github.com/spyder-ide/spyder/issues/22043) -  Option for docstring to not add empty lines and indentation at end ([PR 25558](https://github.com/spyder-ide/spyder/pull/25558) by [@CAM-Gerlach](https://github.com/CAM-Gerlach))
+* [Issue 20458](https://github.com/spyder-ide/spyder/issues/20458) - Docstrings generation is wierd for functions with many arguments ([PR 25558](https://github.com/spyder-ide/spyder/pull/25558) by [@CAM-Gerlach](https://github.com/CAM-Gerlach))
+* [Issue 16955](https://github.com/spyder-ide/spyder/issues/16955) - Docstring not generated for one particular function, Spyder 5.2.0 ([PR 25558](https://github.com/spyder-ide/spyder/pull/25558) by [@CAM-Gerlach](https://github.com/CAM-Gerlach))
+* [Issue 12728](https://github.com/spyder-ide/spyder/issues/12728) - Add an option to prevent using Enter to select completions ([PR 25609](https://github.com/spyder-ide/spyder/pull/25609) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 10622](https://github.com/spyder-ide/spyder/issues/10622) - Improve UX for automatic docstring generation ([PR 25717](https://github.com/spyder-ide/spyder/pull/25717) by [@ccordoba12](https://github.com/ccordoba12))
+
+In this release 25 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 25917](https://github.com/spyder-ide/spyder/pull/25917) - PR: Use natsort for initial sort in namespace browser (Variable Explorer), by [@jitseniesen](https://github.com/jitseniesen) ([25439](https://github.com/spyder-ide/spyder/issues/25439))
+* [PR 25902](https://github.com/spyder-ide/spyder/pull/25902) - PR: Bump min version of spyder-remote-services (Remote client), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25897](https://github.com/spyder-ide/spyder/pull/25897) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 25896](https://github.com/spyder-ide/spyder/pull/25896) - PR: Fix error on closing collections editor from menu (Variable Explorer), by [@ccordoba12](https://github.com/ccordoba12) ([25894](https://github.com/spyder-ide/spyder/issues/25894))
+* [PR 25892](https://github.com/spyder-ide/spyder/pull/25892) - PR: Remove shortcut to clear multiple cursors with the `Esc` key (Editor), by [@ccordoba12](https://github.com/ccordoba12) ([25198](https://github.com/spyder-ide/spyder/issues/25198))
+* [PR 25887](https://github.com/spyder-ide/spyder/pull/25887) - PR: Fix connections to JupyterHub servers & other fixes (Remote client), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25886](https://github.com/spyder-ide/spyder/pull/25886) - PR: Update user facing changelog for 6.1.4, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25882](https://github.com/spyder-ide/spyder/pull/25882) - PR: Update core dependencies for 6.1.4, by [@dalthviz](https://github.com/dalthviz)
+* [PR 25881](https://github.com/spyder-ide/spyder/pull/25881) - PR: Update spyder-kernels to 3.1.4 (for Spyder 6.1.4), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25877](https://github.com/spyder-ide/spyder/pull/25877) - PR: Don't show connections dialog if `keyring` backend fails (Remote client), by [@ccordoba12](https://github.com/ccordoba12) ([25635](https://github.com/spyder-ide/spyder/issues/25635))
+* [PR 25874](https://github.com/spyder-ide/spyder/pull/25874) - PR: Fix JupyterHub connection error message misspelling (Remote Client), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25872](https://github.com/spyder-ide/spyder/pull/25872) - PR: Delay showing changelog after updates (Application), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25857](https://github.com/spyder-ide/spyder/pull/25857) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 25856](https://github.com/spyder-ide/spyder/pull/25856) - PR: Update translations for 6.1.4, by [@dalthviz](https://github.com/dalthviz)
+* [PR 25841](https://github.com/spyder-ide/spyder/pull/25841) - PR: Prevent bringing main window to the front when showing hint from undocked editor window (Widgets), by [@dalthviz](https://github.com/dalthviz) ([25605](https://github.com/spyder-ide/spyder/issues/25605))
+* [PR 25833](https://github.com/spyder-ide/spyder/pull/25833) - PR: Add numexpr unknown error message to benign messages (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([25815](https://github.com/spyder-ide/spyder/issues/25815))
+* [PR 25832](https://github.com/spyder-ide/spyder/pull/25832) - PR: Add button to go to the directory of the current file in the Editor (Files), by [@skjerns](https://github.com/skjerns) ([25826](https://github.com/spyder-ide/spyder/issues/25826))
+* [PR 25828](https://github.com/spyder-ide/spyder/pull/25828) - PR: Improve header for `Configuration per file` dialog (Run), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25827](https://github.com/spyder-ide/spyder/pull/25827) - PR: Make `test_files_encodings` work for different Chardet versions, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25821](https://github.com/spyder-ide/spyder/pull/25821) - PR: Include pyarrow in installer runtime environment (Installers), by [@mrclary](https://github.com/mrclary) ([23850](https://github.com/spyder-ide/spyder/issues/23850))
+* [PR 25820](https://github.com/spyder-ide/spyder/pull/25820) - PR: Constrain chardet version for licensing reasons (Installers), by [@mrclary](https://github.com/mrclary)
+* [PR 25810](https://github.com/spyder-ide/spyder/pull/25810) - PR: Skip two tests on Linux because they started to fail too much, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25806](https://github.com/spyder-ide/spyder/pull/25806) - PR: Detect conflicts with Find/replace keyboard shortcuts when customizing them (Shortcuts), by [@jsbautista](https://github.com/jsbautista) ([25793](https://github.com/spyder-ide/spyder/issues/25793))
+* [PR 25798](https://github.com/spyder-ide/spyder/pull/25798) - PR: Pin specific Python versions for Linux tests (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25792](https://github.com/spyder-ide/spyder/pull/25792) - PR: Preserve file group id if possible when modifing files (Utils/enconding), by [@dalthviz](https://github.com/dalthviz) ([25737](https://github.com/spyder-ide/spyder/issues/25737))
+* [PR 25785](https://github.com/spyder-ide/spyder/pull/25785) - PR: Add support for Chardet 7.0, by [@ccordoba12](https://github.com/ccordoba12) ([25782](https://github.com/spyder-ide/spyder/issues/25782))
+* [PR 25770](https://github.com/spyder-ide/spyder/pull/25770) - PR: Fix some local and remote tests, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25768](https://github.com/spyder-ide/spyder/pull/25768) - PR: Place cursor in text box when creating a Python file (Files), by [@jsbautista](https://github.com/jsbautista) ([25739](https://github.com/spyder-ide/spyder/issues/25739))
+* [PR 25753](https://github.com/spyder-ide/spyder/pull/25753) - PR: Fix autoinsert quote and bracket newline counting for Windows line endings (Editor), by [@athompson673](https://github.com/athompson673) ([25743](https://github.com/spyder-ide/spyder/issues/25743))
+* [PR 25750](https://github.com/spyder-ide/spyder/pull/25750) - PR: Fix error when renaming files in Editor after renaming folder in Files, by [@jsbautista](https://github.com/jsbautista) ([25736](https://github.com/spyder-ide/spyder/issues/25736))
+* [PR 25746](https://github.com/spyder-ide/spyder/pull/25746) - PR: Fix `test_files_encodings` for Chardet 6.0+, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25741](https://github.com/spyder-ide/spyder/pull/25741) - PR: Fix error when stopping SSH connections & other fixes (Remote client), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25726](https://github.com/spyder-ide/spyder/pull/25726) - PR: Fix `KeyError` when using Run or Run Configuration actions, by [@rear1019](https://github.com/rear1019) ([23299](https://github.com/spyder-ide/spyder/issues/23299))
+* [PR 25724](https://github.com/spyder-ide/spyder/pull/25724) - PR: Improve a few type annotations & other minor fixes, by [@rear1019](https://github.com/rear1019)
+* [PR 25717](https://github.com/spyder-ide/spyder/pull/25717) - PR: Simplify building `CodeEditor` context menus (Editor), by [@ccordoba12](https://github.com/ccordoba12) ([10622](https://github.com/spyder-ide/spyder/issues/10622))
+* [PR 25609](https://github.com/spyder-ide/spyder/pull/25609) - PR: Add option to disable Enter to accept code completions (Completions), by [@jsbautista](https://github.com/jsbautista) ([12728](https://github.com/spyder-ide/spyder/issues/12728))
+* [PR 25558](https://github.com/spyder-ide/spyder/pull/25558) - PR: Overhaul, fix and improve docstring generation (Editor), by [@CAM-Gerlach](https://github.com/CAM-Gerlach) ([24040](https://github.com/spyder-ide/spyder/issues/24040), [22043](https://github.com/spyder-ide/spyder/issues/22043), [20458](https://github.com/spyder-ide/spyder/issues/20458), [20458](https://github.com/spyder-ide/spyder/issues/20458), [16955](https://github.com/spyder-ide/spyder/issues/16955))
+* [PR 25522](https://github.com/spyder-ide/spyder/pull/25522) - PR: Support multiple files in remote file explorer & other improvements (Files), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24698](https://github.com/spyder-ide/spyder/pull/24698) - PR: Remove dependency on `atomicwrites`, by [@mathstuf](https://github.com/mathstuf) ([24689](https://github.com/spyder-ide/spyder/issues/24689))
+* [PR 24343](https://github.com/spyder-ide/spyder/pull/24343) - PR: Implement support for OpenSSH client config files (Remote Client), by [@dalthviz](https://github.com/dalthviz) ([22464](https://github.com/spyder-ide/spyder/issues/22464))
+
+In this release 40 pull requests were closed.
+
+----
+
+## Version 6.1.3 (2026-02-12)
+
+### New features
+
+* Allow to reconnect to remote kernels after the connection is lost.
+* Add ability to explore objects that depend on custom library code to the
+  Variable Explorer.
+
+### Important fixes
+
+* Fix memory leak on Linux when getting user's environment variables.
+* Fix several issues with the auto-update process of the standalone installers.
+* Fix segfault on closing with PyQt6.
+* Fix errors when creating new remote connections if credentials are wrong.
+* Finish fixing and improving docstrings for modules under `spyder.api`.
+
+### API changes
+
+* Add `sig_update_performed` signal to Update manager plugin.
+* All public and most private APIs in `spyder.api` now have comprehensive
+  docstrings and type hints with descriptions, parameters, returns and raises,
+  and are thoroughly rewritten for correctness, clarity and proper formatting.
+  They are also now fully built and richly rendered on the new
+  [Spyder developer docs site](https://spyder-ide.github.io/spyder-api-docs/).
+* `spyder.api.plugin_registration` modules
+  * The `mixins` module, containing the mixin used internally for
+    handling the `@on_plugin_available` and `@on_plugin_teardown` decorators
+    in the `SpyderPluginV2` class, is now documented as pending deprecation as
+    a public module, will become an alias of a private `_mixins` module
+    and issue a `DeprecationWarning` in Spyder 6.2, and have the public alias
+    be removed in Spyder 7.0. It is a private implementation detail that wasn't
+    designed or intended to be used directly by external code; plugins
+    access its functionality through the `SpyderPluginV2` class instead.
+  * The `registry` module's vestigial `SpyderPluginRegistry.old_plugins`
+    attribute, originally added in Spyder 5 to list legacy Spyder 4 plugins,
+    has been removed. It was mistakenly left over when Spyder 6 fully dropped
+    support for Spyder 4 plugins, which never actually functioned as intended
+    and should be updated to support modern Spyder 5+ plugins instead.
+  * In the `registry` module's `SpyderPluginRegistry` class,
+    setters for the `all_internal_plugins` (`set_all_internal_plugins()`),
+    `all_external_plugins` (`set_all_external_plugins()`) and
+    `main` (`set_main()`) instance attributes are now documented as
+    pending deprecation, will raise a `DeprecationWarning` in Spyder 6.2,
+    and will be removed in Spyder 7.0. Set the attributes directly instead.
+  * In the `registry.SpyderPluginRegistry` class' `register_plugin()` method,
+    passing arbitrary `*args` and `**kwargs` is now documented as
+    pending deprecation, will raise a DeprecationWarning in Spyder 6.2
+    and will be removed in Spyder 7.0. This was only needed for backward
+    compatibility before the Editor plugin was migrated in Spyder 6 to the
+    new plugin API introduced in Spyder 5.
+* `spyder.api.plugins` modules
+  * Importing from the `enum` and `new_api` modules is now documented as
+    pending deprecation. In Spyder 6.2, they will be renamed to the private
+    `_enum` and `_api` modules, respectively, with the original names becoming
+    aliases raising a `DeprecationWarning` on import, that will be removed
+    in Spyder 7.0. They should be imported from their canonical location,
+    the top-level `spyder.api.plugins` module, instead.
+  * The `SpyderPluginV2`'s `main` instance attribute is now a property,
+    to reduce duplication with the identically-valued `_main` attribute.
+  * `SpyderPluginV2`'s `_added_toolbars` and `_actions` private attributes
+    have been removed, as they are not used at least in Spyder 6 and above.
+  * Obsolete checks/warnings for `SpyderPluginV2`'s removed `register()` and
+    `unregister()` methods have been removed, as they have been unsupported
+    since Spyder 5.1/5.2 and any code still using them is already broken.
+    The respective `on_initialize()` and `on_close()` methods should be used
+    instead.
+* `spyder.api.widgets` modules
+  * In the `mixins` module's `SpyderActionMixin.update_actions()` method,
+    remove the spurious leftover `options` parameter that does nothing, and
+    is inconsistent and incompatible with all its actual current usage.
+    As this is an abstract method and none of its implementations include
+    it, any plugin code that does will already raise an error at runtime.
+  * In the `menus` and `toolbars` modules, the `SpyderMenuProxyStyle` and
+    `ToolbarStyle` proxy style classes are now documented as pending
+    deprecation. In Spyder 6.2, they will be renamed to the private
+    `_SpyderMenuProxyStyle` and `_ToolbarStyle` classes, respectively,
+    with the original names becoming aliases raising a `DeprecationWarning`
+    on use, that will be removed in Spyder 7.0. They were never intended to
+    be used directly by plugins.
+  * In the `toolbars` module, `ToolbarStyle.pixelMetric()` now correctly
+    raises a `SpyderAPIError` (instead of silently not working as intended
+    save for a spurious `print()` call) if the `TYPE` class attribute is not
+    set to one of the two valid values, `"Application"` or `"MainWindow"`.
+    Additionally, using `SpyderToolbar` directly rather than its
+    `ApplicationToolbar` and `MainWidgetToolbar` subclasses is now documented
+    as formally discouraged so their respective styling will be applied.
+  * In the `toolbars` module, the `ToolTipFilter` class is now correctly
+    underscored as private, as it is only for internal use handling Qt events
+    by a private attribute of the `SpyderToolbar` class.
+
+### Issues Closed
+
+* [Issue 25666](https://github.com/spyder-ide/spyder/issues/25666) - NotImplementedError when trying to display Pandas DataFrame in Variable Explorer ([PR 25683](https://github.com/spyder-ide/spyder/pull/25683) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25641](https://github.com/spyder-ide/spyder/issues/25641) - KeyError in `lsp_mixin` when using `quick-lint-js` Javascript LSP ([PR 25643](https://github.com/spyder-ide/spyder/pull/25643) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25636](https://github.com/spyder-ide/spyder/issues/25636) - TypeError when closing project while it is loading ([PR 25644](https://github.com/spyder-ide/spyder/pull/25644) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25589](https://github.com/spyder-ide/spyder/issues/25589) - Variable explorer raises error on a np.datetime64 object ([PR 25683](https://github.com/spyder-ide/spyder/pull/25683) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25571](https://github.com/spyder-ide/spyder/issues/25571) - Scripts on remote server cannot be opened through Files pane ([PR 25582](https://github.com/spyder-ide/spyder/pull/25582) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25565](https://github.com/spyder-ide/spyder/issues/25565) - Find in files displaying "string not found" while search is still running ([PR 25575](https://github.com/spyder-ide/spyder/pull/25575) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25560](https://github.com/spyder-ide/spyder/issues/25560) - Update Spyder with pop up useless if one has a specific environment ([PR 25595](https://github.com/spyder-ide/spyder/pull/25595) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25553](https://github.com/spyder-ide/spyder/issues/25553) - Numpad-Enter does not trigger search inside search box ([PR 25561](https://github.com/spyder-ide/spyder/pull/25561) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25549](https://github.com/spyder-ide/spyder/issues/25549) - Error when updating Spyder in Anaconda as if it were standalone installer ([PR 25595](https://github.com/spyder-ide/spyder/pull/25595) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25542](https://github.com/spyder-ide/spyder/issues/25542) - PermissionDenied error when remote connection credentials are wrong ([PR 25544](https://github.com/spyder-ide/spyder/pull/25544) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25533](https://github.com/spyder-ide/spyder/issues/25533) - Updating Spyder obliterates conda environment ([PR 25595](https://github.com/spyder-ide/spyder/pull/25595) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25521](https://github.com/spyder-ide/spyder/issues/25521) - Small refactor in Client.__init__ to support custom ShellWidget ([PR 25574](https://github.com/spyder-ide/spyder/pull/25574) by [@fumitoh](https://github.com/fumitoh))
+* [Issue 25354](https://github.com/spyder-ide/spyder/issues/25354) - Last run file becomes active when running last file rather than keeping active file current ([PR 25559](https://github.com/spyder-ide/spyder/pull/25559) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25315](https://github.com/spyder-ide/spyder/issues/25315) - Spyder segfaults when closing with PyQt6 ([PR 25612](https://github.com/spyder-ide/spyder/pull/25612) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 25192](https://github.com/spyder-ide/spyder/issues/25192) - TypeError in Update manager worker ([PR 25563](https://github.com/spyder-ide/spyder/pull/25563) by [@mrclary](https://github.com/mrclary))
+* [Issue 24940](https://github.com/spyder-ide/spyder/issues/24940) - Annotation markers shown incorrectly and disabling option hides editor side pane ([PR 25501](https://github.com/spyder-ide/spyder/pull/25501) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24716](https://github.com/spyder-ide/spyder/issues/24716) - Spyder consumes all RAM at startup on Linux, leading to whole system crash ([PR 25569](https://github.com/spyder-ide/spyder/pull/25569) by [@mrclary](https://github.com/mrclary))
+* [Issue 24292](https://github.com/spyder-ide/spyder/issues/24292) - Two Spyder icons on Windows taskbar (regression?) ([PR 25481](https://github.com/spyder-ide/spyder/pull/25481) by [@mrclary](https://github.com/mrclary))
+* [Issue 22035](https://github.com/spyder-ide/spyder/issues/22035) - Deselecting "Stop debugging on first line of files without breakpoints" ignores breakpoints in other files ([PR 25679](https://github.com/spyder-ide/spyder/pull/25679) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 21639](https://github.com/spyder-ide/spyder/issues/21639) - Opening a `PyVista` object can cause the error report dialog to be shown ([PR 25578](https://github.com/spyder-ide/spyder/pull/25578) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 15998](https://github.com/spyder-ide/spyder/issues/15998) - Retrieving the value of a variable in the Variable Explorer depends on how a module is imported ([PR 25274](https://github.com/spyder-ide/spyder/pull/25274) by [@ccordoba12](https://github.com/ccordoba12))
+
+In this release 21 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 25708](https://github.com/spyder-ide/spyder/pull/25708) - PR: Add new features and important fixes included in 6.1.3 to changelog, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25703](https://github.com/spyder-ide/spyder/pull/25703) - PR: Add a missing backtick to Changelog, by [@jondo](https://github.com/jondo)
+* [PR 25698](https://github.com/spyder-ide/spyder/pull/25698) - PR: Fix typo and file permissions on the updater script (Update manager), by [@mrclary](https://github.com/mrclary)
+* [PR 25693](https://github.com/spyder-ide/spyder/pull/25693) - PR: Update core dependencies for 6.1.3, by [@dalthviz](https://github.com/dalthviz)
+* [PR 25692](https://github.com/spyder-ide/spyder/pull/25692) - PR: Update spyder-kernels to 3.1.3 (for Spyder 6.1.3), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25691](https://github.com/spyder-ide/spyder/pull/25691) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 25690](https://github.com/spyder-ide/spyder/pull/25690) - PR: Update translations for 6.1.3 (more strings), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25683](https://github.com/spyder-ide/spyder/pull/25683) - PR: Fix a couple of issues when trying to display Numpy arrays and Pandas dataframes with a mismatch of versions, by [@ccordoba12](https://github.com/ccordoba12) ([25666](https://github.com/spyder-ide/spyder/issues/25666), [25589](https://github.com/spyder-ide/spyder/issues/25589))
+* [PR 25681](https://github.com/spyder-ide/spyder/pull/25681) - PR: Add scrollbar style to changelog page & other fixes (Application), by [@conradolandia](https://github.com/conradolandia)
+* [PR 25679](https://github.com/spyder-ide/spyder/pull/25679) - PR: Fix "Stop debugging on first line of files without breakpoints" option when disabled (Debugger), by [@ccordoba12](https://github.com/ccordoba12) ([22035](https://github.com/spyder-ide/spyder/issues/22035))
+* [PR 25671](https://github.com/spyder-ide/spyder/pull/25671) - PR: Update translations for 6.1.3, by [@dalthviz](https://github.com/dalthviz)
+* [PR 25663](https://github.com/spyder-ide/spyder/pull/25663) - PR:  Fix kernels status for remote clients (IPython console), by [@hlouzada](https://github.com/hlouzada)
+* [PR 25650](https://github.com/spyder-ide/spyder/pull/25650) - PR: Fix issue where custom conda executable could not be selected on macOS or Linux, by [@mrclary](https://github.com/mrclary)
+* [PR 25647](https://github.com/spyder-ide/spyder/pull/25647) - PR: Show changelog after updates (Update manager), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25644](https://github.com/spyder-ide/spyder/pull/25644) - PR: Prevent error when Spyder is closed while a project is loaded and the paths provided by `fzf` are processed (Projects), by [@ccordoba12](https://github.com/ccordoba12) ([25636](https://github.com/spyder-ide/spyder/issues/25636))
+* [PR 25643](https://github.com/spyder-ide/spyder/pull/25643) - PR: Fix error when LSP server doesn't provide save capabilities (Editor), by [@ccordoba12](https://github.com/ccordoba12) ([25641](https://github.com/spyder-ide/spyder/issues/25641))
+* [PR 25612](https://github.com/spyder-ide/spyder/pull/25612) - PR: Update QtAwesome constraint to >=1.4.1 (Dependencies), by [@dalthviz](https://github.com/dalthviz) ([25315](https://github.com/spyder-ide/spyder/issues/25315))
+* [PR 25611](https://github.com/spyder-ide/spyder/pull/25611) - PR: Do not create console at startup if there's an active project (IPython console), by [@mrclary](https://github.com/mrclary)
+* [PR 25604](https://github.com/spyder-ide/spyder/pull/25604) - PR: Several fixes for Pandas 3.0 (Variable Explorer), by [@ccordoba12](https://github.com/ccordoba12) ([](https://github.com/rows/issues/))
+* [PR 25598](https://github.com/spyder-ide/spyder/pull/25598) - PR: Add and revise types and docstrings in `spyder.api.widgets`, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25595](https://github.com/spyder-ide/spyder/pull/25595) - PR: Stop offering installer updates for regular installations (Update manager), by [@ccordoba12](https://github.com/ccordoba12) ([25560](https://github.com/spyder-ide/spyder/issues/25560), [25549](https://github.com/spyder-ide/spyder/issues/25549), [25533](https://github.com/spyder-ide/spyder/issues/25533))
+* [PR 25582](https://github.com/spyder-ide/spyder/pull/25582) - PR: Show warning when trying to open remote files in the Editor (Files), by [@ccordoba12](https://github.com/ccordoba12) ([25571](https://github.com/spyder-ide/spyder/issues/25571))
+* [PR 25578](https://github.com/spyder-ide/spyder/pull/25578) - PR: Omit log message when opening `PyVista` objects in the Variable Explorer, by [@jsbautista](https://github.com/jsbautista) ([21639](https://github.com/spyder-ide/spyder/issues/21639))
+* [PR 25575](https://github.com/spyder-ide/spyder/pull/25575) - PR: Show "Searching..." in `ResultsBrowser` title when search starts (Find), by [@ccordoba12](https://github.com/ccordoba12) ([25565](https://github.com/spyder-ide/spyder/issues/25565))
+* [PR 25574](https://github.com/spyder-ide/spyder/pull/25574) - PR: Refactor client initialization to use `SHELL_WIDGET_CLASS` (IPython Console), by [@fumitoh](https://github.com/fumitoh) ([25521](https://github.com/spyder-ide/spyder/issues/25521))
+* [PR 25569](https://github.com/spyder-ide/spyder/pull/25569) - PR: Fix recursion issue when getting environment variables on Linux, by [@mrclary](https://github.com/mrclary) ([24716](https://github.com/spyder-ide/spyder/issues/24716))
+* [PR 25563](https://github.com/spyder-ide/spyder/pull/25563) - PR: Consider all Github releases if Spyder's install channel url cannot be determined (Update manager), by [@mrclary](https://github.com/mrclary) ([25192](https://github.com/spyder-ide/spyder/issues/25192))
+* [PR 25561](https://github.com/spyder-ide/spyder/pull/25561) - PR: Allow to do searches with Enter key in `FindReplace` widget (Widgets), by [@ccordoba12](https://github.com/ccordoba12) ([25553](https://github.com/spyder-ide/spyder/issues/25553))
+* [PR 25559](https://github.com/spyder-ide/spyder/pull/25559) - PR: Don't give focus to last run file if another one is active (Run), by [@jsbautista](https://github.com/jsbautista) ([25354](https://github.com/spyder-ide/spyder/issues/25354))
+* [PR 25544](https://github.com/spyder-ide/spyder/pull/25544) - PR: Fix several errors when connection credentials are wrong (Remote client), by [@ccordoba12](https://github.com/ccordoba12) ([25542](https://github.com/spyder-ide/spyder/issues/25542))
+* [PR 25515](https://github.com/spyder-ide/spyder/pull/25515) - PR: Add and revise docstrings in `spyder.api.shellconnect`, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25512](https://github.com/spyder-ide/spyder/pull/25512) - PR: Revise docstrings in the `spyder.api.plugins` module, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25506](https://github.com/spyder-ide/spyder/pull/25506) - PR: Fix `test_get_calltips` for Numpy 2.4.0+ (IPython console), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25501](https://github.com/spyder-ide/spyder/pull/25501) - PR: Fix a couple of code annotations issues (Editor), by [@jsbautista](https://github.com/jsbautista) ([24940](https://github.com/spyder-ide/spyder/issues/24940))
+* [PR 25500](https://github.com/spyder-ide/spyder/pull/25500) - PR: Revise docstrings in `spyder.api.plugin_registration` module, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25498](https://github.com/spyder-ide/spyder/pull/25498) - PR: Fix a couple of config tips/labels misspellings (IPython Console), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25481](https://github.com/spyder-ide/spyder/pull/25481) - PR: Set the `AppUserModelID` to be the same as that used by our menuinst shortcut, by [@mrclary](https://github.com/mrclary) ([24292](https://github.com/spyder-ide/spyder/issues/24292))
+* [PR 25274](https://github.com/spyder-ide/spyder/pull/25274) - PR: Add workaround to allow users to view their own class instances and other objects in the Variable Explorer, by [@ccordoba12](https://github.com/ccordoba12) ([15998](https://github.com/spyder-ide/spyder/issues/15998))
+
+In this release 38 pull requests were closed.
+
+----
+
+## Version 6.1.2 (2025-12-17)
+
+### New features
+
+* Set a maximum number of plots in the Plots pane to prevent a memory leak
+  when generating many of them.
+* Simplify UX to create directories and files from the files/project explorer.
+* Add support for Pylint 4.
+
+### Important fixes
+
+* Fix update process for installer based installations that require admin
+  permissions on Windows.
+* Fix Profiler error when the IPython console kernel takes time to start.
+* General fixes to the API module (`spyder.api`) docstrings and typings.
+
+### API changes
+
+* Fix API version not being correctly bumped to 2.0.0 for Spyder 6.1,
+  and formally expose and document `VERSION_INFO` tuple.
+* The `spyder.api.editor` module, containing legacy aliases of
+  `EditorExtension` and `Panel` that can be accessed directly from the
+  Editor plugin in Spyder 6.0+, is now documented as pending deprecation,
+  will issue a `DeprecationWarning` in Spyder 6.2 and be removed in Spyder 7.0.
+  Import them from `spyder.plugins.editor.api` instead.
+* The `spyder.api.plugins.enum` and `spyder.api.plugins.new_api` modules
+  are now documented to be pending being marked as private, with a
+  `DeprecationWarning` on importing the old names in Spyder 6.2, and their
+  removal in Spyder 7.0. All of their public APIs are availible from
+  and are been canonically imported from `spyder.api.plugins` since Spyder 5.1.
+
+
+### Issues Closed
+
+* [Issue 25484](https://github.com/spyder-ide/spyder/issues/25484) - Possible place where translation function usage is not needed ([PR 25490](https://github.com/spyder-ide/spyder/pull/25490) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 25403](https://github.com/spyder-ide/spyder/issues/25403) - Another problem associated with Windows usernames containing spaces ([PR 25434](https://github.com/spyder-ide/spyder/pull/25434) by [@mrclary](https://github.com/mrclary))
+* [Issue 25387](https://github.com/spyder-ide/spyder/issues/25387) - Error when updating Spyder-updater ([PR 25460](https://github.com/spyder-ide/spyder/pull/25460) by [@mrclary](https://github.com/mrclary))
+* [Issue 25342](https://github.com/spyder-ide/spyder/issues/25342) - Support for Pylint 4 ([PR 25432](https://github.com/spyder-ide/spyder/pull/25432) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25327](https://github.com/spyder-ide/spyder/issues/25327) - Another AttributeError in Profiler if kernel fails to start ([PR 25401](https://github.com/spyder-ide/spyder/pull/25401) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25301](https://github.com/spyder-ide/spyder/issues/25301) - Infinite loop execution in IPython console ([PR 25455](https://github.com/spyder-ide/spyder/pull/25455) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25249](https://github.com/spyder-ide/spyder/issues/25249) - High memory usage when plotting too many figures ([PR 25320](https://github.com/spyder-ide/spyder/pull/25320) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25230](https://github.com/spyder-ide/spyder/issues/25230) - Project tree should not collapse folders when adding/removing files with right click ([PR 25358](https://github.com/spyder-ide/spyder/pull/25358) by [@jsbautista](https://github.com/jsbautista))
+
+In this release 8 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 25490](https://github.com/spyder-ide/spyder/pull/25490) - PR: Remove unneeded translation function call from `RecoveryDialog` (Editor), by [@dalthviz](https://github.com/dalthviz) ([25484](https://github.com/spyder-ide/spyder/issues/25484))
+* [PR 25483](https://github.com/spyder-ide/spyder/pull/25483) - PR: Explicitly set conda-forge channel for miniconda install in windows and macos test workflows (CI), by [@mrclary](https://github.com/mrclary)
+* [PR 25477](https://github.com/spyder-ide/spyder/pull/25477) - PR: Increase max number of plots shown by default in Plots (Config), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25475](https://github.com/spyder-ide/spyder/pull/25475) - PR: Fix issue where updater triggers error reporter if UAC is cancelled, by [@mrclary](https://github.com/mrclary)
+* [PR 25474](https://github.com/spyder-ide/spyder/pull/25474) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 25473](https://github.com/spyder-ide/spyder/pull/25473) - PR: Update translations for 6.1.2, by [@dalthviz](https://github.com/dalthviz)
+* [PR 25470](https://github.com/spyder-ide/spyder/pull/25470) - PR: Remove translation call for variable on `QInputDialogCombobox` (Explorer), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25460](https://github.com/spyder-ide/spyder/pull/25460) - PR: Elevate User Account Control on Windows if Spyder is installed for all users (Installers), by [@mrclary](https://github.com/mrclary) ([25387](https://github.com/spyder-ide/spyder/issues/25387))
+* [PR 25455](https://github.com/spyder-ide/spyder/pull/25455) - PR: Prevent running a file over and over again when the kernel is not ready (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([25301](https://github.com/spyder-ide/spyder/issues/25301))
+* [PR 25451](https://github.com/spyder-ide/spyder/pull/25451) - PR: Add & revise docstrings in the `spyder.api.config` module, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25446](https://github.com/spyder-ide/spyder/pull/25446) - PR: Bump API version to 2.0 & clean up doc & type issues, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25435](https://github.com/spyder-ide/spyder/pull/25435) - PR: Add/revise docs & type hints for top-level `spyder.api` modules, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25434](https://github.com/spyder-ide/spyder/pull/25434) - PR: Use short name path on Windows for `TMP` and `TEMP` environment variables in kernelspec (IPython console), by [@mrclary](https://github.com/mrclary) ([25403](https://github.com/spyder-ide/spyder/issues/25403))
+* [PR 25432](https://github.com/spyder-ide/spyder/pull/25432) - PR: Add support for `pylint` 4 and bump `python-lsp-server` to 1.14.0, by [@ccordoba12](https://github.com/ccordoba12) ([25342](https://github.com/spyder-ide/spyder/issues/25342))
+* [PR 25401](https://github.com/spyder-ide/spyder/pull/25401) - PR: Prevent error when profiling is stopped (Profiler), by [@ccordoba12](https://github.com/ccordoba12) ([25327](https://github.com/spyder-ide/spyder/issues/25327))
+* [PR 25396](https://github.com/spyder-ide/spyder/pull/25396) - PR: Use `macos-15-intel` for macOS x86_64 installers because `macos-13` is deprecated, by [@mrclary](https://github.com/mrclary)
+* [PR 25395](https://github.com/spyder-ide/spyder/pull/25395) - PR: Fix issue where extraneous lines in stdout cause `get_user_environment_variables` to fail, by [@mrclary](https://github.com/mrclary)
+* [PR 25393](https://github.com/spyder-ide/spyder/pull/25393) - PR: Use `macos-14` image to run our tests on Mac (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25388](https://github.com/spyder-ide/spyder/pull/25388) - PR: Fix errors in `spyder.api` docstrings & add `__all__` for exported symbols, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25358](https://github.com/spyder-ide/spyder/pull/25358) - PR: Simplify UX to create new files and directories (Files/Projects), by [@jsbautista](https://github.com/jsbautista) ([25230](https://github.com/spyder-ide/spyder/issues/25230))
+* [PR 25320](https://github.com/spyder-ide/spyder/pull/25320) - PR: Set max number of figures shown in Plots to prevent memory leak, by [@jsbautista](https://github.com/jsbautista) ([25249](https://github.com/spyder-ide/spyder/issues/25249))
+
+In this release 21 pull requests were closed.
+
+----
+
+## Version 6.1.1 (2025-11-24)
+
+### New features
+
+* Allow to set a custom Conda executable in `Preferences > Main interpreter`.
+* Add action to context menu of Editor tabs to close all files to the left.
+* Support viewing long bytes in the Variable Explorer.
+* Allow to create a project if the selected directory after opening a project is not yet one.
+
+### Important fixes
+
+* Several fixes related to remote development features.
+* Several fixes related to Qt6 bindings (PySide6/PyQt6).
+* Several fixes related to the Debugger.
+* Fix Pixi environments activation on Posix systems.
+* Performance and usability fixes related to multicursor support and linting markers.
+* Prevent Flake8 cmd windows from appearing when it is selected as linting provider.
+* Make user environment variables take precedence over system ones for kernels.
+
+### API changes
+
+* Remove old API for plugins, which was deprecated since Spyder 6.0.
+
+### Issues Closed
+
+* [Issue 25337](https://github.com/spyder-ide/spyder/issues/25337) - Error connecting to remote kernel with Spyder 6.1.0 ([PR 25339](https://github.com/spyder-ide/spyder/pull/25339) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25332](https://github.com/spyder-ide/spyder/issues/25332) - AttributeError when printing files with PyQt6 ([PR 25364](https://github.com/spyder-ide/spyder/pull/25364) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25275](https://github.com/spyder-ide/spyder/issues/25275) - Kernel fails to start on Windows with Conda 25.9 and Mamba 2.1+ ([PR 25311](https://github.com/spyder-ide/spyder/pull/25311) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25208](https://github.com/spyder-ide/spyder/issues/25208) - Error and warning markers flicker frequently in version 6.1.0 when editing files ([PR 25256](https://github.com/spyder-ide/spyder/pull/25256) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 25201](https://github.com/spyder-ide/spyder/issues/25201) - Unable to open large strings in the Variable Explorer in 6.1.0 ([PR 25204](https://github.com/spyder-ide/spyder/pull/25204) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25195](https://github.com/spyder-ide/spyder/issues/25195) - After enabling the Flake8 option, a large number of `cmd.exe` windows keep appearing ([PR 25247](https://github.com/spyder-ide/spyder/pull/25247) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 25171](https://github.com/spyder-ide/spyder/issues/25171) - `[SpyderKernelApp] WARNING | GUI event loop or pylab initialization failed` message in the console ([PR 25231](https://github.com/spyder-ide/spyder/pull/25231) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 25142](https://github.com/spyder-ide/spyder/issues/25142) - Input method is not located in the right position in editor in Spyder 6.1.0 ([PR 25194](https://github.com/spyder-ide/spyder/pull/25194) by [@athompson673](https://github.com/athompson673))
+* [Issue 25133](https://github.com/spyder-ide/spyder/issues/25133) - Right click on dock widget pane selector brings up an issue report ([PR 25135](https://github.com/spyder-ide/spyder/pull/25135) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25120](https://github.com/spyder-ide/spyder/issues/25120) - AttributeError when closing last console and it's remote ([PR 25128](https://github.com/spyder-ide/spyder/pull/25128) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25117](https://github.com/spyder-ide/spyder/issues/25117) - An error occurred while starting the kernel: No manifest file for your pixi environment was found! ([PR 25165](https://github.com/spyder-ide/spyder/pull/25165) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25016](https://github.com/spyder-ide/spyder/issues/25016) - Adding too many cursors at once can cause significant hang. ([PR 25017](https://github.com/spyder-ide/spyder/pull/25017) by [@athompson673](https://github.com/athompson673))
+* [Issue 24985](https://github.com/spyder-ide/spyder/issues/24985) - 'Run code while debugging' ignored by debugger ([PR 25281](https://github.com/spyder-ide/spyder/pull/25281) by [@csreddy98](https://github.com/csreddy98))
+* [Issue 24871](https://github.com/spyder-ide/spyder/issues/24871) - Spyder hangs after running a file multiple times with a `breakpoint()` call ([PR 25255](https://github.com/spyder-ide/spyder/pull/25255) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24809](https://github.com/spyder-ide/spyder/issues/24809) - The list of breakpoints in the debugger pane continues to grow whenever you edit the condition of the same conditional breakpoint ([PR 25265](https://github.com/spyder-ide/spyder/pull/25265) by [@rear1019](https://github.com/rear1019))
+* [Issue 24346](https://github.com/spyder-ide/spyder/issues/24346) - Simplify workflow when opening/creating projects from folders ([PR 25137](https://github.com/spyder-ide/spyder/pull/25137) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24206](https://github.com/spyder-ide/spyder/issues/24206) - Not able to run *.pyw files in Spyder 6 ([PR 25046](https://github.com/spyder-ide/spyder/pull/25046) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23711](https://github.com/spyder-ide/spyder/issues/23711) - PATH user environment variable is incorrectly transmitted to the IPython Console for macOS shortcuts ([PR 23761](https://github.com/spyder-ide/spyder/pull/23761) by [@mrclary](https://github.com/mrclary))
+* [Issue 22704](https://github.com/spyder-ide/spyder/issues/22704) - Check when selecting a `.json` file to connect to a kernel that the file is actually valid and add a way to give feedback to the user in case the file is invalid ([PR 25183](https://github.com/spyder-ide/spyder/pull/25183) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22447](https://github.com/spyder-ide/spyder/issues/22447) - Spyder 6.0 - warning is treated as an error when starting console  ([PR 25086](https://github.com/spyder-ide/spyder/pull/25086) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22113](https://github.com/spyder-ide/spyder/issues/22113) - Spyder 6: Code analysis truncates error source in long messages ([PR 25215](https://github.com/spyder-ide/spyder/pull/25215) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22093](https://github.com/spyder-ide/spyder/issues/22093) - request: Close all to the left action ([PR 25182](https://github.com/spyder-ide/spyder/pull/25182) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 20357](https://github.com/spyder-ide/spyder/issues/20357) - Errors because Spyder can't detect conda when a Conda-based distro is installed in a non-standard location ([PR 24990](https://github.com/spyder-ide/spyder/pull/24990) by [@jsbautista](https://github.com/jsbautista))
+
+In this release 23 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 25375](https://github.com/spyder-ide/spyder/pull/25375) - PR: Update translations from Crowdin (part 2), by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 25366](https://github.com/spyder-ide/spyder/pull/25366) - PR: Update `spyder-kernels` to 3.1.2 and `python-lsp-server` to 1.13.2 (for Spyder 6.1.1), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25364](https://github.com/spyder-ide/spyder/pull/25364) - PR: Fix printing with PyQt6 (Editor), by [@ccordoba12](https://github.com/ccordoba12) ([25332](https://github.com/spyder-ide/spyder/issues/25332))
+* [PR 25339](https://github.com/spyder-ide/spyder/pull/25339) - PR: Complete connection file name from id if it's not an absolute path (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([25337](https://github.com/spyder-ide/spyder/issues/25337))
+* [PR 25325](https://github.com/spyder-ide/spyder/pull/25325) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 25323](https://github.com/spyder-ide/spyder/pull/25323) - PR: Update translations for 6.1.1, by [@dalthviz](https://github.com/dalthviz)
+* [PR 25316](https://github.com/spyder-ide/spyder/pull/25316) - PR: Fix double click error with PyQt6 on tabs that support renames (Widgets), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25311](https://github.com/spyder-ide/spyder/pull/25311) - PR: Expand environment variables passed to the kernel on Windows (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([25275](https://github.com/spyder-ide/spyder/issues/25275))
+* [PR 25307](https://github.com/spyder-ide/spyder/pull/25307) - PR: Fix resetting JupyterHub info in new connection page (Remote client), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25288](https://github.com/spyder-ide/spyder/pull/25288) - PR: Fix creating and establishing connections to JupyterHub servers (Remote client), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25285](https://github.com/spyder-ide/spyder/pull/25285) - PR: Fix connecting loop when any connection fails before tcp (Remote client), by [@hlouzada](https://github.com/hlouzada)
+* [PR 25281](https://github.com/spyder-ide/spyder/pull/25281) - PR: Fix running code when entering the debugger (IPython console/Debugger), by [@csreddy98](https://github.com/csreddy98) ([24985](https://github.com/spyder-ide/spyder/issues/24985))
+* [PR 25277](https://github.com/spyder-ide/spyder/pull/25277) - PR: Remove old API for plugins, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25266](https://github.com/spyder-ide/spyder/pull/25266) - PR: Various fixes for PySide6, by [@rear1019](https://github.com/rear1019)
+* [PR 25265](https://github.com/spyder-ide/spyder/pull/25265) - PR: Fix duplicate breakpoints after editing condition (Debugger), by [@rear1019](https://github.com/rear1019) ([24809](https://github.com/spyder-ide/spyder/issues/24809))
+* [PR 25262](https://github.com/spyder-ide/spyder/pull/25262) - PR: Import translations function from `spyder.api.translations` everywhere, by [@athompson673](https://github.com/athompson673)
+* [PR 25260](https://github.com/spyder-ide/spyder/pull/25260) - PR: Set autofit to `False` if no plots are left when removing a thumbnail (Plots), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25256](https://github.com/spyder-ide/spyder/pull/25256) - PR: Don't get pyflakes value from config to prevent flickering when processing code analysis markers info (Editor), by [@dalthviz](https://github.com/dalthviz) ([25208](https://github.com/spyder-ide/spyder/issues/25208))
+* [PR 25255](https://github.com/spyder-ide/spyder/pull/25255) - PR: Fix running a file that has a `breakpoint()` call multiple times, by [@ccordoba12](https://github.com/ccordoba12) ([24871](https://github.com/spyder-ide/spyder/issues/24871))
+* [PR 25248](https://github.com/spyder-ide/spyder/pull/25248) - PR: Fix test at the end of `collectionseditor` module with Pillow 12 (Widgets), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25247](https://github.com/spyder-ide/spyder/pull/25247) - PR: Update `python-lsp-server` subrepo (`flake8` cmd on Windows fix) , by [@dalthviz](https://github.com/dalthviz) ([25195](https://github.com/spyder-ide/spyder/issues/25195))
+* [PR 25238](https://github.com/spyder-ide/spyder/pull/25238) - PR: Improve validation for SSH key file and other UI/UX improvements for the connections dialog (Remote client), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25231](https://github.com/spyder-ide/spyder/pull/25231) - PR: Skip messages that include `WARNING` from those shown in consoles when they start (IPython console), by [@jsbautista](https://github.com/jsbautista) ([25171](https://github.com/spyder-ide/spyder/issues/25171))
+* [PR 25225](https://github.com/spyder-ide/spyder/pull/25225) - PR: Reset connection tasks after errors to allow re-tries (Remote client), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25215](https://github.com/spyder-ide/spyder/pull/25215) - PR: Code analysis truncates error source in long messages, by [@jsbautista](https://github.com/jsbautista) ([22113](https://github.com/spyder-ide/spyder/issues/22113))
+* [PR 25213](https://github.com/spyder-ide/spyder/pull/25213) - PR: Update menuinst to version 2.4 in installer base environment, by [@mrclary](https://github.com/mrclary)
+* [PR 25204](https://github.com/spyder-ide/spyder/pull/25204) - PR: Add support to view long bytes to the Variable Explorer, by [@ccordoba12](https://github.com/ccordoba12) ([25201](https://github.com/spyder-ide/spyder/issues/25201))
+* [PR 25194](https://github.com/spyder-ide/spyder/pull/25194) - PR: Fix input method editor positioning by making cursor rect valid for `inputMethodQuery` (Editor), by [@athompson673](https://github.com/athompson673) ([25142](https://github.com/spyder-ide/spyder/issues/25142))
+* [PR 25189](https://github.com/spyder-ide/spyder/pull/25189) - PR: Pin IPykernel to version 6 for pip tests (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25183](https://github.com/spyder-ide/spyder/pull/25183) - PR: Add validation to kernel connection json files when connecting to external kernels (IPython console), by [@jsbautista](https://github.com/jsbautista) ([22704](https://github.com/spyder-ide/spyder/issues/22704))
+* [PR 25182](https://github.com/spyder-ide/spyder/pull/25182) - PR: Add action to close all tabs to the left (Editor), by [@jsbautista](https://github.com/jsbautista) ([22093](https://github.com/spyder-ide/spyder/issues/22093))
+* [PR 25165](https://github.com/spyder-ide/spyder/pull/25165) - PR: Fix activating kernels for Pixi environments on Posix systems (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([25117](https://github.com/spyder-ide/spyder/issues/25117))
+* [PR 25137](https://github.com/spyder-ide/spyder/pull/25137) - PR: Ask if users want to create a project if selected directory is not one when opening projects, by [@jsbautista](https://github.com/jsbautista) ([24346](https://github.com/spyder-ide/spyder/issues/24346))
+* [PR 25135](https://github.com/spyder-ide/spyder/pull/25135) - PR: Restore Shortcuts as one of Application's optional plugins, by [@ccordoba12](https://github.com/ccordoba12) ([25133](https://github.com/spyder-ide/spyder/issues/25133))
+* [PR 25128](https://github.com/spyder-ide/spyder/pull/25128) - PR: Fix several errors when closing remote consoles (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([25120](https://github.com/spyder-ide/spyder/issues/25120))
+* [PR 25126](https://github.com/spyder-ide/spyder/pull/25126) - PR: Use `extension:filetype` mapping in Sphinx configuration (Help), by [@Carreau](https://github.com/Carreau)
+* [PR 25086](https://github.com/spyder-ide/spyder/pull/25086) - PR: Skip warnings from messages that need to be shown to users in case the kernel fails to start (IPython console), by [@jsbautista](https://github.com/jsbautista) ([22447](https://github.com/spyder-ide/spyder/issues/22447))
+* [PR 25046](https://github.com/spyder-ide/spyder/pull/25046) - PR: Add run configurations to run/debug/profile `.pyw` files, by [@jsbautista](https://github.com/jsbautista) ([24206](https://github.com/spyder-ide/spyder/issues/24206))
+* [PR 25042](https://github.com/spyder-ide/spyder/pull/25042) - PR: Rework Editor indent prefs to separate char & width options, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25032](https://github.com/spyder-ide/spyder/pull/25032) - PR: Allow aborting connections (Remote client), by [@hlouzada](https://github.com/hlouzada)
+* [PR 25017](https://github.com/spyder-ide/spyder/pull/25017) - PR: Speed up column cursor creation, and warn users about creating too many cursors, by [@athompson673](https://github.com/athompson673) ([25016](https://github.com/spyder-ide/spyder/issues/25016))
+* [PR 24990](https://github.com/spyder-ide/spyder/pull/24990) - PR: Add option to set a custom Conda executable, by [@jsbautista](https://github.com/jsbautista) ([20357](https://github.com/spyder-ide/spyder/issues/20357))
+* [PR 24936](https://github.com/spyder-ide/spyder/pull/24936) - PR: Restore tree expanded/collapsed state after new symbols arrive (Outline), by [@jsbautista](https://github.com/jsbautista)
+* [PR 23761](https://github.com/spyder-ide/spyder/pull/23761) - PR: Make user environment variables take precedence for kernel (IPython Console), by [@mrclary](https://github.com/mrclary) ([23711](https://github.com/spyder-ide/spyder/issues/23711))
+
+In this release 44 pull requests were closed.
+
+----
+
+## Version 6.1.0 (2025-10-02)
+
+### New features
+
+* Add support to work with multiple cursors in the Editor. Options to configure them are available in `Preferences > Editor > Advanced settings`.
+* Rearchitect Profiler to run through the IPython console and add `%profilefile`, `%profilecell` and `%profile` magics for that.
+* Add a graphical interface to the update process of our standalone installers and base them in Python 3.12.
+* Add support to use Ruff and Flake8 for linting in the Editor.
+* Plot histograms from the dataframe viewer.
+* Add support for Polars dataframes, frozen sets, Numpy string arrays and `pathlib.Path` objects to the Variable Explorer.
+* Show the remote file system in the Files pane when a remote console has focus.
+* Add support to connect to JupyterHub servers.
+* Add support to use Pixi environments in the IPython console.
+* Paths can be added to the front of `sys.path` in the Pythonpath manager.
+* Add option to show/hide the Editor's file name toolbar to `Preferences > Editor > Interface`.
+* Add option to disable zoom with Ctrl + mouse wheel to `Preferences > Application > Advanced settings`.
+* Add option to lint docstrings with the Google style to `Preferences > Completion and linting > Linting`.
+
+### Important fixes
+
+* Much better support for PyQt6 and PySide6. PyQt 6.9.0+ and PySide >=6.8.0,<6.9.0 are required now.
+* Remove blank lines around cells when copying their contents to the console.
+* Automatically kill kernels when Spyder crashes.
+* Disable magics and commands to call Python package managers in the IPython console because they don't work reliably there.
+* Add support for IPython 9.
+* Drop support for Python 3.8
+
+### UX/UI improvements
+
+* Reorganize most menus and Preferences pages to make them easier to navigate.
+* Allow to zoom in/out with Ctrl + mouse wheel in the IPython console.
+* Make shortcuts to move to different panes work when they are undocked.
+* Copy/cut the current line if nothing is selected in the Editor with `Ctrl+C`/`Ctrl+X`, respectively.
+* Add `Shift+Alt+Right/Left` shortcuts to move to the next/previous console.
+* Add shortcut `Ctrl+W` to close Variable Explorer viewers.
+* Add option to hide all messages displayed in panes that are empty to `Preferences > Application > Interface`.
+* Select full floating point numbers by double-clicking them on the Editor and the IPython console.
+* Fix plots looking blurred when scaling is enabled in high DPI screens.
+
+### API changes
+
+#### Editor
+
+* **Breaking** - The `NewFile`, `OpenFile`, `OpenLastClosed`, `MaxRecentFiles`, `ClearRecentFiles`, `SaveFile`,
+  `SaveAll`, `SaveAs`, `SaveCopyAs`, `RevertFile`, `CloseFile`, `CloseAll`, `Undo`, `Redo`, `Cut`, `Copy`, `Paste`,
+  `SelectAll`, `FindText`, `FindNext`, `FindPrevious` and `ReplaceText` actions were moved to the
+  `ApplicationActions` class in the `Application` plugin.
+* **Breaking** - The shortcuts "new file", "open file", "open last closed", "save file", "save all", "save as", "close file 1",
+  "close file 2" and "close all" were moved to the "main" section.
+* Add "undo", "redo", "cut", "copy", "paste" and "select all" shortcuts to the "main" section.
+* Add `open_last_closed`, `current_file_is_temporary`, `save_all`, `save_as`, `save_copy_as`, `revert_file`, `undo`,
+  `redo`, `cut`, `copy`, `paste`, `select_all`, `find`, `find_next`, `find_previous` and `replace` methods.
+
+#### IPython console
+
+* **Breaking** - The `sig_current_directory_changed` signal now emits two strings instead of a single one.
+* **Breaking** - Remove `set_working_directory` method. You can use `set_current_client_working_directory` instead, which does the same.
+* **Breaking** - The `save_working_directory` method was made private because it's only used internally.
+* Add `sender_plugin` kwarg to the `set_current_client_working_directory` method.
+* Add `server_id` kwarg to the `set_current_client_working_directory` method.
+* Add `Switch` entry to `IPythonConsoleWidgetMenus`.
+* Add `NextConsole` and `PreviousConsole` to `IPythonConsoleWidgetActions`.
+* Add `undo`, `redo`, `cut`, `copy`, `paste`, `select_all`, `find`, `find_next` and `find_previous` methods.
+
+#### Working Directory
+
+* **Breaking** - The `sig_current_directory_changed` signal now emits three strings instead of a single one.
+* **Breaking** - The `sender_plugin` kwarg of the `chdir` method now expects a string instead of a `SpyderPluginV2` object.
+* Add `server_id` kwarg to the `chdir` method.
+
+#### Remote Client
+
+* **Breaking** - The `create_ipyclient_for_server` and `get_kernels` methods were removed.
+* Add `sig_server_changed` signal to report when a server was added or removed.
+* Add `sig_create_env_requested` and `sig_import_env_requested` to request creating or importing a remote environment (they work if the
+  Spyder-env-manager plugin is installed).
+* Add `get_server_name` method to get a server name given its id.
+* Add `register_api` and `get_api` methods in order to get and register new rest API modules for the remote client.
+* Add `get_jupyter_api` method to get the Jupyter API to interact with a remote Jupyter server.
+* Add `get_file_api` method to get the rest API module to manage remote file systems.
+* Add `get_environ_api` method to get the rest API module to work with environment variables in the remote machine.
+* Add `set_default_kernel_spec` in order to set the kernel spec used to open default consoles.
+
+#### Pythonpath manager
+
+* **Breaking** - The `sig_pythonpath_changed` signal now emits a list of strings and a bool, instead of two dictionaries.
+
+#### Application plugin
+
+* Add `create_new_file`, `open_file_using_dialog`, `open_file_in_plugin`, `open_last_closed_file`, `add_recent_file`,
+  `save_file`, `save_file_as`, `save_copy_as`, `revert_file`, `close_file`, `close_all` and `enable_file_action`
+  methods to perform file operations in the appropriate plugin.
+* Add `undo`, `redo`, `cut`, `copy`, `paste`, `select_all` and `enable_edit_action` methods to perform edit operations
+  in the appropriate plugin.
+* Add `find`, `find_next`, `find_previous`, `replace` and `enable_search_action` methods to perform search operations
+  in the appropriate plugin.
+* Add `focused_plugin` attribute.
+
+#### File Explorer
+
+* **Breaking** - `ExplorerTreeWidgetActions` renamed to `ExplorerWidgetActions`.
+* **Breaking** - The `sig_dir_opened` signal now emits two strings instead of a single one.
+* Add `server_id` kwarg to the `chdir` method.
+
+#### Profiler
+
+* **Breaking** - Remove `sig_started` and `sig_finished` signals, and `run_profiler`, `stop_profiler` and `run_file` methods.
+* **Breaking** - Remove `ProfilerWidgetToolbars` and `ProfilerWidgetInformationToolbarSections` enums
+* Add `ProfilerWidgetMenus`, `ProfilerContextMenuSections` and `ProfilerWidgetContextMenuActions` enums.
+* Add `profile_file`, `profile_cell` and `profile_selection` methods.
+
+#### Main menu
+
+* **Breaking** - From `SourceMenuSections`, move the `Formatting` section to `EditMenuSections` and `Cursor` to
+  `SearchMenuSections`, remove the `CodeAnalysis` section and add the `Autofix` section.
+* **Breaking** - Replace the `Tools`, `External` and `Extras` sections in `ToolsMenuSections` with `Managers` and `Preferences`.
+* **Future Breaking** - Rename the `View` menu to `Window` in `ApplicationMenus` and `ViewMenuSections` to `WindowMenuSections`;
+  aliases are retained for backward compatibility but may be removed in Spyder 7+.
+* Add `Profile` constant to `RunMenuSections`.
+
+#### Toolbar
+
+* Add `Profile` constant to `ApplicationToolbars`.
+
+#### SpyderPluginV2
+
+* Add `CAN_HANDLE_FILE_ACTIONS` and `FILE_EXTENSIONS` attributes and `create_new_file`, `open_file`,
+  `get_current_filename`, `current_file_is_temporary`, `open_last_closed_file`, `save_file`, `save_all`,
+  `save_file_as`, `save_copy_as`, `revert_file`, `close_file` and `close all` methods to allow other plugins
+  to hook into file actions.
+* Add `CAN_HANDLE_EDIT_ACTIONS` attribute and `undo`, `redo`, `cut`, `copy`, `paste` and `select_all` methods to allow
+  other plugins to hook into edit actions.
+* Add `CAN_HANDLE_SEARCH_ACTIONS` attribute and `find`, `find_next`, `find_previous` and `replace`  methods to allow
+  other plugins to hook into search actions.
+* Add `sig_focused_plugin_changed` signal to signal that the plugin with focus has changed.
+
+#### PluginMainWidget
+
+* Add `SHOW_MESSAGE_WHEN_EMPTY`, `MESSAGE_WHEN_EMPTY`, `IMAGE_WHEN_EMPTY`, `DESCRIPTION_WHEN_EMPTY` and `SET_LAYOUT_WHEN_EMPTY` class attributes,
+  and `set_content_widget`, `show_content_widget` and `show_empty_message` methods to display a message when it's empty (like the one shown in
+  the Variable Explorer).
+
+#### Shellconnect
+
+* **Breaking** - Rename `is_current_widget_empty` to `is_current_widget_error_message` in `ShellConnectMainWidget`.
+* Add `switch_empty_message` to `ShellConnectMainWidget` to switch between the empty message widget and the one with content.
+* Add `ShellConnectWidgetForStackMixin` class for widgets that will be added to the stacked widget part of `ShellConnectMainWidget`.
+
+#### AsyncDispatcher
+
+* **Breaking** - Remove `dispatch` method to use it directly as decorator.
+* Add class `DispatcherFuture` to `spyder.api.asyncdispatcher` and `QtSlot` method to `AsyncDispatcher` so that connected
+  methods can be run inside the main Qt event loop.
+* Add `early_return` and `return_awaitable` kwargs its constructor.
+
+#### General API
+
+* **Breaking** - Remove `old_conf_version` method from `SpyderConfigurationAccessor`.
+* Add `OptionalPlugins` enum for plugins that Spyder can rely on to provide additional functionality.
+
+### Issues Closed
+
+* [Issue 25007](https://github.com/spyder-ide/spyder/issues/25007) - Add support for Google style docstrings in Ruff-based linting options ([PR 25045](https://github.com/spyder-ide/spyder/pull/25045) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24970](https://github.com/spyder-ide/spyder/issues/24970) - Ruff support not working on Windows installer (cmd gets shown and no analysis results are shown on the Editor) ([PR 25089](https://github.com/spyder-ide/spyder/pull/25089) by [@dalthviz](https://github.com/dalthviz))
+
+In this release 2 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 25103](https://github.com/spyder-ide/spyder/pull/25103) - PR: Update `spyder-kernels` to 3.1.0 (for Spyder 6.1.0) , by [@dalthviz](https://github.com/dalthviz)
+* [PR 25102](https://github.com/spyder-ide/spyder/pull/25102) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 25100](https://github.com/spyder-ide/spyder/pull/25100) - PR: Add new features included in the last 6.1.0 pre-releases to Changelog, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25092](https://github.com/spyder-ide/spyder/pull/25092) - PR: Fix calling `_confirm_install` method in `UpdateManagerWidget`, by [@mrclary](https://github.com/mrclary)
+* [PR 25089](https://github.com/spyder-ide/spyder/pull/25089) - PR: Update `python-lsp-ruff` to >=2.3.0 (Dependencies), by [@dalthviz](https://github.com/dalthviz) ([24970](https://github.com/spyder-ide/spyder/issues/24970))
+* [PR 25088](https://github.com/spyder-ide/spyder/pull/25088) - PR: Always check for updates to Spyder Updater for minor/micro updates, even if the Spyder update is already downloaded, by [@mrclary](https://github.com/mrclary)
+* [PR 25079](https://github.com/spyder-ide/spyder/pull/25079) - PR: Update translations for 6.1.0 (more strings), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25078](https://github.com/spyder-ide/spyder/pull/25078) - PR: Fix release instructions if issues arise when updating translation strings, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25067](https://github.com/spyder-ide/spyder/pull/25067) - PR: Some improvements to the Update manager statusbar widget, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25063](https://github.com/spyder-ide/spyder/pull/25063) - PR: Fix issue where checksum comparison fails if the actual digest begins with any of the characters sha256, by [@mrclary](https://github.com/mrclary)
+* [PR 25045](https://github.com/spyder-ide/spyder/pull/25045) - PR: Add Google option to lint docstrings with Ruff (Completion and linting), by [@jsbautista](https://github.com/jsbautista) ([25007](https://github.com/spyder-ide/spyder/issues/25007))
+
+In this release 11 pull requests were closed.
+
+----
+
+## Version 6.1.0rc1 (2025-09-26)
+
+### Issues Closed
+
+* [Issue 25034](https://github.com/spyder-ide/spyder/issues/25034) - TypeError after raising exception in console ([PR 25038](https://github.com/spyder-ide/spyder/pull/25038) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 25019](https://github.com/spyder-ide/spyder/issues/25019) - AttributeError in Profiler when console fails to start ([PR 25033](https://github.com/spyder-ide/spyder/pull/25033) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24999](https://github.com/spyder-ide/spyder/issues/24999) - Missing space in the introduction text for macOS installers uninstall command ([PR 25003](https://github.com/spyder-ide/spyder/pull/25003) by [@mrclary](https://github.com/mrclary))
+* [Issue 24974](https://github.com/spyder-ide/spyder/issues/24974) - Catch errors when remote filesystem operations fail ([PR 24984](https://github.com/spyder-ide/spyder/pull/24984) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 24947](https://github.com/spyder-ide/spyder/issues/24947) - Add option to disable zoom by Crtl + mouse scrolling ([PR 24973](https://github.com/spyder-ide/spyder/pull/24973) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24614](https://github.com/spyder-ide/spyder/issues/24614) - Error when trying to create console from remote machine with outdated info ([PR 24826](https://github.com/spyder-ide/spyder/pull/24826) by [@hlouzada](https://github.com/hlouzada))
+
+In this release 6 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 25056](https://github.com/spyder-ide/spyder/pull/25056) - PR: Update `spyder-kernels` to 3.1.0b2 (for Spyder 6.1.0rc1), by [@dalthviz](https://github.com/dalthviz)
+* [PR 25047](https://github.com/spyder-ide/spyder/pull/25047) - PR: Improve how Spyder/Spyder-kernels feedstock branches are set (Installers), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25040](https://github.com/spyder-ide/spyder/pull/25040) - PR: Update translations for 6.1.0 , by [@dalthviz](https://github.com/dalthviz)
+* [PR 25038](https://github.com/spyder-ide/spyder/pull/25038) - PR: Bump minimal supported IPython version to 8.15 (Dependencies), by [@ccordoba12](https://github.com/ccordoba12) ([25034](https://github.com/spyder-ide/spyder/issues/25034))
+* [PR 25033](https://github.com/spyder-ide/spyder/pull/25033) - PR: Fix error when kernel fails to start (Profiler), by [@ccordoba12](https://github.com/ccordoba12) ([25019](https://github.com/spyder-ide/spyder/issues/25019))
+* [PR 25031](https://github.com/spyder-ide/spyder/pull/25031) - PR: Use `windows-2022` image on Windows workflows (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25028](https://github.com/spyder-ide/spyder/pull/25028) - PR: Increase default max console buffer and warn if it's big (IPython console), by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25026](https://github.com/spyder-ide/spyder/pull/25026) - PR: Add new instructions on how to update translations for minor/major versions, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25023](https://github.com/spyder-ide/spyder/pull/25023) - PR: Clarify and polish UI text for keyboard shortcuts pref pane, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25022](https://github.com/spyder-ide/spyder/pull/25022) - PR: Clarify and polish UI text for Python interpreter pref pane, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25021](https://github.com/spyder-ide/spyder/pull/25021) - PR: Use consistent terms for syntax highlighting theme in prefs, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25012](https://github.com/spyder-ide/spyder/pull/25012) - PR: Add/refine more Editor prefs tooltips & refactor confpage, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25010](https://github.com/spyder-ide/spyder/pull/25010) - PR: Reorganize IPython Console preferences and improve UI text , by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25009](https://github.com/spyder-ide/spyder/pull/25009) - PR: Restore calling `str` with encoding in several places (Utils), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 25004](https://github.com/spyder-ide/spyder/pull/25004) - PR: Reorganize Editor preferences and improve UI text, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 25003](https://github.com/spyder-ide/spyder/pull/25003) - PR: Fix typographical error in macOS installer welcome page, by [@mrclary](https://github.com/mrclary) ([24999](https://github.com/spyder-ide/spyder/issues/24999))
+* [PR 24984](https://github.com/spyder-ide/spyder/pull/24984) - PR: Change logger error calls to debug calls and catch exceptions when awaiting (Files), by [@dalthviz](https://github.com/dalthviz) ([24974](https://github.com/spyder-ide/spyder/issues/24974))
+* [PR 24973](https://github.com/spyder-ide/spyder/pull/24973) - PR: Add option to disable zoom with Ctrl + mouse wheel (Preferences), by [@jsbautista](https://github.com/jsbautista) ([24947](https://github.com/spyder-ide/spyder/issues/24947))
+* [PR 24826](https://github.com/spyder-ide/spyder/pull/24826) - PR: Update connection info after editing it and fix some bugs with remote consoles and file explorer (Remote client/IPython console/Files), by [@hlouzada](https://github.com/hlouzada) ([24614](https://github.com/spyder-ide/spyder/issues/24614))
+* [PR 24269](https://github.com/spyder-ide/spyder/pull/24269) - PR: Get user environment variables asynchronously, by [@mrclary](https://github.com/mrclary)
+
+In this release 20 pull requests were closed.
+
+----
+
+## Version 6.1.0b2 (2025-09-18)
+
+### Issues Closed
+
+* [Issue 24988](https://github.com/spyder-ide/spyder/issues/24988) - TypeError when creating/loading remote connection with a name that has only numbers ([PR 24994](https://github.com/spyder-ide/spyder/pull/24994) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24983](https://github.com/spyder-ide/spyder/issues/24983) - Error when updating between 6.1.0a4 and 6.1.0b1 ([PR 24986](https://github.com/spyder-ide/spyder/pull/24986) by [@mrclary](https://github.com/mrclary))
+* [Issue 24971](https://github.com/spyder-ide/spyder/issues/24971) - Uninstall command typo in the macOS installer introduction page ([PR 24934](https://github.com/spyder-ide/spyder/pull/24934) by [@mrclary](https://github.com/mrclary))
+* [Issue 24950](https://github.com/spyder-ide/spyder/issues/24950) - suggest spyder-env python change to fix mismatch ([PR 24993](https://github.com/spyder-ide/spyder/pull/24993) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24935](https://github.com/spyder-ide/spyder/issues/24935) - AttributeError after modifying Python file in a different application ([PR 24989](https://github.com/spyder-ide/spyder/pull/24989) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24922](https://github.com/spyder-ide/spyder/issues/24922) - Improve message about missing packages in our standalone installers when opening variables ([PR 24993](https://github.com/spyder-ide/spyder/pull/24993) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 9896](https://github.com/spyder-ide/spyder/issues/9896) - IPython console clears when modifying syntax coloring ([PR 24972](https://github.com/spyder-ide/spyder/pull/24972) by [@jsbautista](https://github.com/jsbautista))
+
+In this release 7 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 24996](https://github.com/spyder-ide/spyder/pull/24996) - PR: Revert Python version of installer's base environment to 3.11, by [@mrclary](https://github.com/mrclary)
+* [PR 24995](https://github.com/spyder-ide/spyder/pull/24995) - PR: Prevent using Pyside 6.9+ and require PyQt 6.9+, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24994](https://github.com/spyder-ide/spyder/pull/24994) - PR: Cast page name to string when adding it to `SidebarDialog` (Widgets), by [@ccordoba12](https://github.com/ccordoba12) ([24988](https://github.com/spyder-ide/spyder/issues/24988))
+* [PR 24993](https://github.com/spyder-ide/spyder/pull/24993) - PR: Improve a couple of messages shown when retrieving a variable fails (Variable Explorer/IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([24950](https://github.com/spyder-ide/spyder/issues/24950), [24922](https://github.com/spyder-ide/spyder/issues/24922))
+* [PR 24989](https://github.com/spyder-ide/spyder/pull/24989) - PR: Access `data.breakpoint` in a safe way (Editor), by [@jsbautista](https://github.com/jsbautista) ([24935](https://github.com/spyder-ide/spyder/issues/24935))
+* [PR 24986](https://github.com/spyder-ide/spyder/pull/24986) - PR: Fix updater checksum comparison with `sha256` prefix, by [@mrclary](https://github.com/mrclary) ([24983](https://github.com/spyder-ide/spyder/issues/24983))
+* [PR 24972](https://github.com/spyder-ide/spyder/pull/24972) - PR: Don't clear console after applying a new color scheme (IPython console), by [@jsbautista](https://github.com/jsbautista) ([9896](https://github.com/spyder-ide/spyder/issues/9896))
+* [PR 24934](https://github.com/spyder-ide/spyder/pull/24934) - PR: Add uninstall shortcut for Linux and macOS (Installers), by [@mrclary](https://github.com/mrclary) ([24971](https://github.com/spyder-ide/spyder/issues/24971))
+
+In this release 8 pull requests were closed.
+
+----
+
+## Version 6.1.0b1 (2025-09-11)
+
+### Issues Closed
+
+* [Issue 24919](https://github.com/spyder-ide/spyder/issues/24919) - Cursor rendering sometimes leaves drag cursor always showing. ([PR 24951](https://github.com/spyder-ide/spyder/pull/24951) by [@athompson673](https://github.com/athompson673))
+* [Issue 24898](https://github.com/spyder-ide/spyder/issues/24898) - File search  error in directory with junctions on Windows ([PR 24899](https://github.com/spyder-ide/spyder/pull/24899) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24865](https://github.com/spyder-ide/spyder/issues/24865) - TimeoutError when getting Matplotlib backend
+* [Issue 24856](https://github.com/spyder-ide/spyder/issues/24856) - Find reports errors in regular expressions with a red background color ([PR 24868](https://github.com/spyder-ide/spyder/pull/24868) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24850](https://github.com/spyder-ide/spyder/issues/24850) - "Start debugging after last error" not available if kernel has been restarted ([PR 24842](https://github.com/spyder-ide/spyder/pull/24842) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24796](https://github.com/spyder-ide/spyder/issues/24796) - Removing column from data frame causes issue from dataframe dialog ([PR 24817](https://github.com/spyder-ide/spyder/pull/24817) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 24773](https://github.com/spyder-ide/spyder/issues/24773) - Error occurred starting kernel due to incompatible packages in user `site-packages` directory
+* [Issue 24764](https://github.com/spyder-ide/spyder/issues/24764) - Another dialog/widget quickly appears and disappears when showing the preferences dialog ([PR 24800](https://github.com/spyder-ide/spyder/pull/24800) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 24762](https://github.com/spyder-ide/spyder/issues/24762) - Error in post install script of Linux installer ([PR 24770](https://github.com/spyder-ide/spyder/pull/24770) by [@mrclary](https://github.com/mrclary))
+* [Issue 24747](https://github.com/spyder-ide/spyder/issues/24747) - Error when retrieving variables due to pandas version mismatch ([PR 24791](https://github.com/spyder-ide/spyder/pull/24791) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 24743](https://github.com/spyder-ide/spyder/issues/24743) - Kernel error in new conda environment, but not in base ([PR 24847](https://github.com/spyder-ide/spyder/pull/24847) by [@mrclary](https://github.com/mrclary))
+* [Issue 23911](https://github.com/spyder-ide/spyder/issues/23911) - Add support for IPython 9 ([PR 24877](https://github.com/spyder-ide/spyder/pull/24877) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 23318](https://github.com/spyder-ide/spyder/issues/23318) - `locale.getdefaultlocale` is depreciated and will be removed in 3.15 ([PR 24875](https://github.com/spyder-ide/spyder/pull/24875) by [@athompson673](https://github.com/athompson673))
+* [Issue 23188](https://github.com/spyder-ide/spyder/issues/23188) - Enable Search and Edit menu actions for any panel/plugin ([PR 24807](https://github.com/spyder-ide/spyder/pull/24807) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 22411](https://github.com/spyder-ide/spyder/issues/22411) - Display errors when getting values from the console in a dedicated widget ([PR 24781](https://github.com/spyder-ide/spyder/pull/24781) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 22392](https://github.com/spyder-ide/spyder/issues/22392) - Enhancement: ability to use search in the profiler panel ([PR 24794](https://github.com/spyder-ide/spyder/pull/24794) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22326](https://github.com/spyder-ide/spyder/issues/22326) - Feature: Toolbar button to clear the console ([PR 24736](https://github.com/spyder-ide/spyder/pull/24736) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 21409](https://github.com/spyder-ide/spyder/issues/21409) - Land within brackets/parentheses when autocompleting ([PR 24795](https://github.com/spyder-ide/spyder/pull/24795) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 20123](https://github.com/spyder-ide/spyder/issues/20123) - Zoom in/out in the console with mouse wheel ([PR 24801](https://github.com/spyder-ide/spyder/pull/24801) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 16942](https://github.com/spyder-ide/spyder/issues/16942) - Error when using `:` when naming new projects on Windows ([PR 24839](https://github.com/spyder-ide/spyder/pull/24839) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 14403](https://github.com/spyder-ide/spyder/issues/14403) - API: Remove hacks to register shortcuts ([PR 24821](https://github.com/spyder-ide/spyder/pull/24821) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 11615](https://github.com/spyder-ide/spyder/issues/11615) - Move to Python 3 only ([PR 24812](https://github.com/spyder-ide/spyder/pull/24812) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 9719](https://github.com/spyder-ide/spyder/issues/9719) - Expand button in Profiler makes Spyder crash hard ([PR 24794](https://github.com/spyder-ide/spyder/pull/24794) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 5565](https://github.com/spyder-ide/spyder/issues/5565) - "Fix indentation" command has misleading name ([PR 24735](https://github.com/spyder-ide/spyder/pull/24735) by [@CAM-Gerlach](https://github.com/CAM-Gerlach))
+* [Issue 2905](https://github.com/spyder-ide/spyder/issues/2905) - Shortcut for duplicate line has conflict with system shortcut on Windows
+* [Issue 2378](https://github.com/spyder-ide/spyder/issues/2378) - Spyder profiler uses wrong python when using virtualenv ([PR 24794](https://github.com/spyder-ide/spyder/pull/24794) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 1981](https://github.com/spyder-ide/spyder/issues/1981) - Variable explorer: option to remove without confirmation ([PR 24814](https://github.com/spyder-ide/spyder/pull/24814) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 1110](https://github.com/spyder-ide/spyder/issues/1110) - Add run/working directory options for the Profiler plugin ([PR 24794](https://github.com/spyder-ide/spyder/pull/24794) by [@ccordoba12](https://github.com/ccordoba12))
+
+In this release 28 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 24965](https://github.com/spyder-ide/spyder/pull/24965) - PR: Document features added in 6.1 beta1 in Changelog, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24959](https://github.com/spyder-ide/spyder/pull/24959) - PR: Update `spyder-kernels` to 3.1.0b1 and `qtconsole` to 5.7.0 (for Spyder 6.1.0b1), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24953](https://github.com/spyder-ide/spyder/pull/24953) - PR: Fix some test failures (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24951](https://github.com/spyder-ide/spyder/pull/24951) - PR: Fix stuck drag cursor rendering (Editor), by [@athompson673](https://github.com/athompson673) ([24919](https://github.com/spyder-ide/spyder/issues/24919))
+* [PR 24943](https://github.com/spyder-ide/spyder/pull/24943) - PR: Support docstring linting options via Ruff (Completions/Linting), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24929](https://github.com/spyder-ide/spyder/pull/24929) - PR: Fix flake8 filenames config placeholder `SyntaxWarning` (Completions/Linting), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24908](https://github.com/spyder-ide/spyder/pull/24908) - PR: Add Ruff support for linting (Completions/Linting), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24899](https://github.com/spyder-ide/spyder/pull/24899) - PR: Catch error when directory has junctions on Windows (Find), by [@ccordoba12](https://github.com/ccordoba12) ([24898](https://github.com/spyder-ide/spyder/issues/24898))
+* [PR 24895](https://github.com/spyder-ide/spyder/pull/24895) - PR: Prevent test failures on Mac and Windows (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24877](https://github.com/spyder-ide/spyder/pull/24877) - PR: Update IPython constraint to support 9.x versions (Dependencies), by [@dalthviz](https://github.com/dalthviz) ([23911](https://github.com/spyder-ide/spyder/issues/23911))
+* [PR 24875](https://github.com/spyder-ide/spyder/pull/24875) - PR: Remove depreciated `locale.getdefaultlocale`, by [@athompson673](https://github.com/athompson673) ([23318](https://github.com/spyder-ide/spyder/issues/23318))
+* [PR 24868](https://github.com/spyder-ide/spyder/pull/24868) - PR: Use icon instead of background color to report errors in regular expressions (Find), by [@jsbautista](https://github.com/jsbautista) ([24856](https://github.com/spyder-ide/spyder/issues/24856))
+* [PR 24852](https://github.com/spyder-ide/spyder/pull/24852) - PR: Fix hyphens followed by digit in error messages (IPython console), by [@gschwind](https://github.com/gschwind)
+* [PR 24847](https://github.com/spyder-ide/spyder/pull/24847) - PR: Remove `PYTHONEXECUTABLE` from `os.environ` upon launching Spyder, by [@mrclary](https://github.com/mrclary) ([24743](https://github.com/spyder-ide/spyder/issues/24743))
+* [PR 24842](https://github.com/spyder-ide/spyder/pull/24842) - PR: Add methods to (un)register call handlers to `ShellWidget` (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([24850](https://github.com/spyder-ide/spyder/issues/24850))
+* [PR 24839](https://github.com/spyder-ide/spyder/pull/24839) - PR: Prevent project creation on directories that have colons (Projects), by [@jsbautista](https://github.com/jsbautista) ([16942](https://github.com/spyder-ide/spyder/issues/16942))
+* [PR 24837](https://github.com/spyder-ide/spyder/pull/24837) - PR: Test using Python 3.12 across all platforms and remove skips (CI), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24827](https://github.com/spyder-ide/spyder/pull/24827) - PR: Add new icons for profiling actions (Profiler), by [@conradolandia](https://github.com/conradolandia)
+* [PR 24821](https://github.com/spyder-ide/spyder/pull/24821) - PR: Remove old hacks to register shortcuts in several plugins, by [@jsbautista](https://github.com/jsbautista) ([14403](https://github.com/spyder-ide/spyder/issues/14403))
+* [PR 24817](https://github.com/spyder-ide/spyder/pull/24817) - PR: Update `max_min_col` after removing column in dataframe editor (Variable Explorer), by [@jitseniesen](https://github.com/jitseniesen) ([24796](https://github.com/spyder-ide/spyder/issues/24796))
+* [PR 24814](https://github.com/spyder-ide/spyder/pull/24814) - PR: Add options to remove variables, dataframe rows/columns and restart kernels without confirmation (Variable Explorer/IPython console), by [@jsbautista](https://github.com/jsbautista) ([1981](https://github.com/spyder-ide/spyder/issues/1981))
+* [PR 24812](https://github.com/spyder-ide/spyder/pull/24812) - PR:  Finish transition to a Python 3 only codebase, by [@jsbautista](https://github.com/jsbautista) ([11615](https://github.com/spyder-ide/spyder/issues/11615))
+* [PR 24807](https://github.com/spyder-ide/spyder/pull/24807) - PR: Allow plugins to hook into search actions (Application/Editor/IPython Console/Help/Online Help), by [@dalthviz](https://github.com/dalthviz) ([23188](https://github.com/spyder-ide/spyder/issues/23188))
+* [PR 24801](https://github.com/spyder-ide/spyder/pull/24801) - PR: Allow to zoom in/out with Ctrl + mouse wheel (IPython console), by [@jsbautista](https://github.com/jsbautista) ([20123](https://github.com/spyder-ide/spyder/issues/20123))
+* [PR 24800](https://github.com/spyder-ide/spyder/pull/24800) - PR: Remove linting config tab widgets show/hide setup to prevent showing widget before preference dialog appears (Completion/Preferences), by [@dalthviz](https://github.com/dalthviz) ([24764](https://github.com/spyder-ide/spyder/issues/24764))
+* [PR 24795](https://github.com/spyder-ide/spyder/pull/24795) - PR: Put cursor in the middle of braces when code snippets are not available (Editor), by [@jsbautista](https://github.com/jsbautista) ([21409](https://github.com/spyder-ide/spyder/issues/21409))
+* [PR 24794](https://github.com/spyder-ide/spyder/pull/24794) - PR: Rearchitect Profiler to run in the IPython console, by [@ccordoba12](https://github.com/ccordoba12) ([9719](https://github.com/spyder-ide/spyder/issues/9719), [2378](https://github.com/spyder-ide/spyder/issues/2378), [22392](https://github.com/spyder-ide/spyder/issues/22392), [1110](https://github.com/spyder-ide/spyder/issues/1110))
+* [PR 24791](https://github.com/spyder-ide/spyder/pull/24791) - PR: Handle Pandas version mismatch when getting dataframe with numeric index (Variable Explorer), by [@jitseniesen](https://github.com/jitseniesen) ([24747](https://github.com/spyder-ide/spyder/issues/24747))
+* [PR 24782](https://github.com/spyder-ide/spyder/pull/24782) - PR: Update a couple of SVG icons, by [@conradolandia](https://github.com/conradolandia)
+* [PR 24781](https://github.com/spyder-ide/spyder/pull/24781) - PR: Optionally show traceback on errors raised in console when getting or setting variables (Variable Explorer), by [@jitseniesen](https://github.com/jitseniesen) ([22411](https://github.com/spyder-ide/spyder/issues/22411))
+* [PR 24776](https://github.com/spyder-ide/spyder/pull/24776) - PR: Handle websocket message errors (IPython console), by [@hlouzada](https://github.com/hlouzada)
+* [PR 24770](https://github.com/spyder-ide/spyder/pull/24770) - PR: Fix issue `dirname: missing operand` when `PACKAGE_PATH` is not set, by [@mrclary](https://github.com/mrclary) ([24762](https://github.com/spyder-ide/spyder/issues/24762))
+* [PR 24752](https://github.com/spyder-ide/spyder/pull/24752) - PR: Various fixes for PySide6, by [@rear1019](https://github.com/rear1019)
+* [PR 24751](https://github.com/spyder-ide/spyder/pull/24751) - PR: Use native path separator for “Copy relative path” (Editor), by [@rear1019](https://github.com/rear1019)
+* [PR 24738](https://github.com/spyder-ide/spyder/pull/24738) - PR: Add shortcuts to switch to next/previous console (IPython console), by [@jsbautista](https://github.com/jsbautista)
+* [PR 24736](https://github.com/spyder-ide/spyder/pull/24736) - PR: Change `Remove all variables` action to `Clear console` in IPython console tabbar, by [@jsbautista](https://github.com/jsbautista) ([22326](https://github.com/spyder-ide/spyder/issues/22326))
+* [PR 24735](https://github.com/spyder-ide/spyder/pull/24735) - PR: Make final clarifications to menus UI text, by [@CAM-Gerlach](https://github.com/CAM-Gerlach) ([5565](https://github.com/spyder-ide/spyder/issues/5565), [5565](https://github.com/spyder-ide/spyder/issues/5565))
+* [PR 24726](https://github.com/spyder-ide/spyder/pull/24726) - PR: Allow plugins to hook into edit actions (Application/Editor/IPython Console), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24691](https://github.com/spyder-ide/spyder/pull/24691) - PR: Add optional support to create environments when creating a connection (Remote client), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24678](https://github.com/spyder-ide/spyder/pull/24678) - PR: Delete options to configure pycodestyle (Preferences), by [@jsbautista](https://github.com/jsbautista)
+* [PR 23285](https://github.com/spyder-ide/spyder/pull/23285) - PR: Update packages in installer build environment (Installers), by [@mrclary](https://github.com/mrclary)
+
+In this release 41 pull requests were closed.
+
+----
+
+## Version 6.1.0a4 (2025-07-21)
+
+### Issues Closed
+
+* [Issue 24713](https://github.com/spyder-ide/spyder/issues/24713) - UnicodeEncodeError when completing code with emoji ([PR 24718](https://github.com/spyder-ide/spyder/pull/24718) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24705](https://github.com/spyder-ide/spyder/issues/24705) - AttributeError when setting option to get help automatically in the IPython console ([PR 24709](https://github.com/spyder-ide/spyder/pull/24709) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24674](https://github.com/spyder-ide/spyder/issues/24674) - Selector for classes and functions displaces and misaligns scrollflags ([PR 24710](https://github.com/spyder-ide/spyder/pull/24710) by [@athompson673](https://github.com/athompson673))
+* [Issue 24623](https://github.com/spyder-ide/spyder/issues/24623) - Add graphical interface to connect to JupyterHub ([PR 24645](https://github.com/spyder-ide/spyder/pull/24645) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 24589](https://github.com/spyder-ide/spyder/issues/24589) - The "Show elapsed time" option doesn't seem to work ([PR 24641](https://github.com/spyder-ide/spyder/pull/24641) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24557](https://github.com/spyder-ide/spyder/issues/24557) - Unable to view numpy variable due to a mismatch of versions ([PR 24704](https://github.com/spyder-ide/spyder/pull/24704) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 24539](https://github.com/spyder-ide/spyder/issues/24539) - Mute Inline Plot option not being taken into account for new consoles  ([PR 24569](https://github.com/spyder-ide/spyder/pull/24569) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24538](https://github.com/spyder-ide/spyder/issues/24538) - Interpreter status bar inconsistency when changing interpreter selection config and restarting kernel ([PR 24577](https://github.com/spyder-ide/spyder/pull/24577) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 24531](https://github.com/spyder-ide/spyder/issues/24531) - Update installer build and updater workflows to use GitHub digests ([PR 24540](https://github.com/spyder-ide/spyder/pull/24540) by [@mrclary](https://github.com/mrclary))
+* [Issue 24513](https://github.com/spyder-ide/spyder/issues/24513) - IPython console fails when using Mamba 2.0+ and no conda ([PR 24544](https://github.com/spyder-ide/spyder/pull/24544) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24502](https://github.com/spyder-ide/spyder/issues/24502) - Remote connection dialog `Connect` not working ([PR 24665](https://github.com/spyder-ide/spyder/pull/24665) by [@hlouzada](https://github.com/hlouzada))
+* [Issue 24400](https://github.com/spyder-ide/spyder/issues/24400) - Manual current working directory input not working ([PR 24620](https://github.com/spyder-ide/spyder/pull/24620) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 24228](https://github.com/spyder-ide/spyder/issues/24228) - Inline comments including text with `import` cause functions/classes to disappear when under cells in the Outline explorer ([PR 24383](https://github.com/spyder-ide/spyder/pull/24383) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23061](https://github.com/spyder-ide/spyder/issues/23061) - Internal Error in `utils/conda.py` if conda channel not found ([PR 24337](https://github.com/spyder-ide/spyder/pull/24337) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22414](https://github.com/spyder-ide/spyder/issues/22414) - High memory consumption from spyder kernels even after it was closed ([PR 24721](https://github.com/spyder-ide/spyder/pull/24721) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22039](https://github.com/spyder-ide/spyder/issues/22039) - Plots look blurred when scaling is enabled on high DPI-screens ([PR 24585](https://github.com/spyder-ide/spyder/pull/24585) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 21814](https://github.com/spyder-ide/spyder/issues/21814) - Variable explorer : multiple windows open and impossible to close them with shortcuts ([PR 24485](https://github.com/spyder-ide/spyder/pull/24485) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 20968](https://github.com/spyder-ide/spyder/issues/20968) - An error ocurred while starting the kernel for system-wide Python installations on Windows ([PR 24626](https://github.com/spyder-ide/spyder/pull/24626) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 20408](https://github.com/spyder-ide/spyder/issues/20408) - Console is cleared when running in a dedicated console ([PR 24657](https://github.com/spyder-ide/spyder/pull/24657) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 20281](https://github.com/spyder-ide/spyder/issues/20281) - Make Polars DataFrame be able to open on Variable Explorer. ([PR 24558](https://github.com/spyder-ide/spyder/pull/24558) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 20213](https://github.com/spyder-ide/spyder/issues/20213) - Comment / Uncomment feature creates issue with tab indentation ([PR 24737](https://github.com/spyder-ide/spyder/pull/24737) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 9136](https://github.com/spyder-ide/spyder/issues/9136) - Variable explorer: Sort dict by value / insertion order ([PR 24476](https://github.com/spyder-ide/spyder/pull/24476) by [@jitseniesen](https://github.com/jitseniesen))
+
+In this release 23 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 24761](https://github.com/spyder-ide/spyder/pull/24761) - PR: Update `spyder-kernels` to 3.1.0a3 and `python-lsp-server` to 1.13.0 (for Spyder 6.1.0a4), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24758](https://github.com/spyder-ide/spyder/pull/24758) - PR: Update changelog with new features and fixes in 6.1.0a4, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24750](https://github.com/spyder-ide/spyder/pull/24750) - PR: Fix error in configuration GUI (Shortcuts), by [@rear1019](https://github.com/rear1019)
+* [PR 24737](https://github.com/spyder-ide/spyder/pull/24737) - PR: Fix uncommenting code in files with tabs (Editor), by [@jsbautista](https://github.com/jsbautista) ([20213](https://github.com/spyder-ide/spyder/issues/20213))
+* [PR 24728](https://github.com/spyder-ide/spyder/pull/24728) - PR: Remove unused Rope file (Utils), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24721](https://github.com/spyder-ide/spyder/pull/24721) - PR: Set `SPY_PARENT_PID` environment variable in kernelspec (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([22414](https://github.com/spyder-ide/spyder/issues/22414))
+* [PR 24718](https://github.com/spyder-ide/spyder/pull/24718) - PR: Fix error when getting length of string with special emojis (Utils), by [@ccordoba12](https://github.com/ccordoba12) ([24713](https://github.com/spyder-ide/spyder/issues/24713))
+* [PR 24712](https://github.com/spyder-ide/spyder/pull/24712) - PR: Keep editor-only actions always enabled in the Edit menu (Editor), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24710](https://github.com/spyder-ide/spyder/pull/24710) - PR: Make right panel overlap the top and bottom ones (Editor), by [@athompson673](https://github.com/athompson673) ([24674](https://github.com/spyder-ide/spyder/issues/24674))
+* [PR 24709](https://github.com/spyder-ide/spyder/pull/24709) - PR: Prevent setting option to automatically get help to `page_control` widget (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([24705](https://github.com/spyder-ide/spyder/issues/24705))
+* [PR 24706](https://github.com/spyder-ide/spyder/pull/24706) - PR: Unload remote client manager on stop or close (Remote client), by [@hlouzada](https://github.com/hlouzada)
+* [PR 24704](https://github.com/spyder-ide/spyder/pull/24704) - PR: Show error when getting/setting variable fails due to Numpy version mismatch, by [@jitseniesen](https://github.com/jitseniesen) ([24557](https://github.com/spyder-ide/spyder/issues/24557))
+* [PR 24699](https://github.com/spyder-ide/spyder/pull/24699) - PR: Hotfix for erros on setting and updating kernel specs (Remote client), by [@hlouzada](https://github.com/hlouzada)
+* [PR 24697](https://github.com/spyder-ide/spyder/pull/24697) - PR: Add method to set the default kernel spec (Remote client), by [@hlouzada](https://github.com/hlouzada)
+* [PR 24692](https://github.com/spyder-ide/spyder/pull/24692) - PR: Fix getting options from manager instead of `jupyter_api` (IPython console), by [@hlouzada](https://github.com/hlouzada)
+* [PR 24686](https://github.com/spyder-ide/spyder/pull/24686) - PR: Fill remote consoles submenu with kernels specs (IPython console/Remote client), by [@hlouzada](https://github.com/hlouzada)
+* [PR 24673](https://github.com/spyder-ide/spyder/pull/24673) - PR: Reorganize Tools, View and Help menus for better UX, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 24665](https://github.com/spyder-ide/spyder/pull/24665) - PR: Fix remote client connections dialog being unresponsive, by [@hlouzada](https://github.com/hlouzada) ([24502](https://github.com/spyder-ide/spyder/issues/24502))
+* [PR 24661](https://github.com/spyder-ide/spyder/pull/24661) - PR: Split out Source menu sections to Edit and Search menus, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 24658](https://github.com/spyder-ide/spyder/pull/24658) - PR: Add `.well-known` directory files to `check-manifest` ignore list, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24657](https://github.com/spyder-ide/spyder/pull/24657) - PR: Don't clear console when executing code in a dedicated one, by [@jsbautista](https://github.com/jsbautista) ([20408](https://github.com/spyder-ide/spyder/issues/20408))
+* [PR 24645](https://github.com/spyder-ide/spyder/pull/24645) - PR: Add a JupyterHub connection page to the remote connections dialog (Remote client), by [@dalthviz](https://github.com/dalthviz) ([24623](https://github.com/spyder-ide/spyder/issues/24623))
+* [PR 24641](https://github.com/spyder-ide/spyder/pull/24641) - PR: Fix showing elapsed time since kernel start (IPython console), by [@jsbautista](https://github.com/jsbautista) ([24589](https://github.com/spyder-ide/spyder/issues/24589))
+* [PR 24640](https://github.com/spyder-ide/spyder/pull/24640) - PR: Additional improvements for `ElementsTable` (Widgets), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24626](https://github.com/spyder-ide/spyder/pull/24626) - PR: Add environment variables when trying to detect modules on Windows (Utils/IPython Console), by [@dalthviz](https://github.com/dalthviz) ([20968](https://github.com/spyder-ide/spyder/issues/20968))
+* [PR 24620](https://github.com/spyder-ide/spyder/pull/24620) - PR: Restore `open_dir` signal connection and prevent double working directory set when opening a file/interacting with the toolbar (Working Directory), by [@dalthviz](https://github.com/dalthviz) ([24400](https://github.com/spyder-ide/spyder/issues/24400))
+* [PR 24612](https://github.com/spyder-ide/spyder/pull/24612) - PR: Don't remove old options when migrating to the new ones (Pythonpath manager), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24610](https://github.com/spyder-ide/spyder/pull/24610) - PR: Add configuration options for Flake8, by [@jsbautista](https://github.com/jsbautista)
+* [PR 24592](https://github.com/spyder-ide/spyder/pull/24592) - PR: Remove temporary patches from feedstock recipe when building in Spyder's CI (Installers), by [@mrclary](https://github.com/mrclary)
+* [PR 24588](https://github.com/spyder-ide/spyder/pull/24588) - PR: Add zipping and deleting of non-empty directories to the Remote client files api module, by [@hlouzada](https://github.com/hlouzada)
+* [PR 24587](https://github.com/spyder-ide/spyder/pull/24587) - PR: Add security policy to repo, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 24585](https://github.com/spyder-ide/spyder/pull/24585) - PR: Fix plots looking blurred when scaling is enabled on high DPI-screens (Plots), by [@jsbautista](https://github.com/jsbautista) ([22039](https://github.com/spyder-ide/spyder/issues/22039))
+* [PR 24577](https://github.com/spyder-ide/spyder/pull/24577) - PR: Fix signal connection to trigger status bar update after kernel restart (IPython Console), by [@dalthviz](https://github.com/dalthviz) ([24538](https://github.com/spyder-ide/spyder/issues/24538))
+* [PR 24569](https://github.com/spyder-ide/spyder/pull/24569) - PR: Always call `switch_widget` in `ShellConnectMainWidget.set_shellwidget` (API), by [@ccordoba12](https://github.com/ccordoba12) ([24539](https://github.com/spyder-ide/spyder/issues/24539))
+* [PR 24558](https://github.com/spyder-ide/spyder/pull/24558) - PR: Support Polars data frames in Variable Explorer, by [@jitseniesen](https://github.com/jitseniesen) ([20281](https://github.com/spyder-ide/spyder/issues/20281))
+* [PR 24555](https://github.com/spyder-ide/spyder/pull/24555) - PR: Remove blank lines and white space characters when running cells if their contents are copied (IPython console), by [@SimpleZion](https://github.com/SimpleZion)
+* [PR 24549](https://github.com/spyder-ide/spyder/pull/24549) - PR: Fix an Update manager test, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24544](https://github.com/spyder-ide/spyder/pull/24544) - PR: Fix kernel activation for Mamba 2.0+ (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([24513](https://github.com/spyder-ide/spyder/issues/24513))
+* [PR 24543](https://github.com/spyder-ide/spyder/pull/24543) - PR: Move Qt import inside function to prevent error running CLI `--help` command with only `spyder-base` installed (Utils), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24540](https://github.com/spyder-ide/spyder/pull/24540) - PR: Use GitHub's digest feature for release assets (Update manager), by [@mrclary](https://github.com/mrclary) ([24531](https://github.com/spyder-ide/spyder/issues/24531))
+* [PR 24532](https://github.com/spyder-ide/spyder/pull/24532) - PR: Add option to use Flake8 for linting (Completions), by [@jsbautista](https://github.com/jsbautista)
+* [PR 24514](https://github.com/spyder-ide/spyder/pull/24514) - PR: Add Environment management API to Remote Client Plugin's modules, by [@hlouzada](https://github.com/hlouzada)
+* [PR 24494](https://github.com/spyder-ide/spyder/pull/24494) - PR: Add context menu actions for remote filesystems (Files), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24485](https://github.com/spyder-ide/spyder/pull/24485) - PR: Add action and shortcut to Variable explorer editors to easily close them, by [@jsbautista](https://github.com/jsbautista) ([21814](https://github.com/spyder-ide/spyder/issues/21814))
+* [PR 24476](https://github.com/spyder-ide/spyder/pull/24476) - PR: Sort dict in collections editor by insertion order initially, by [@jitseniesen](https://github.com/jitseniesen) ([9136](https://github.com/spyder-ide/spyder/issues/9136))
+* [PR 24383](https://github.com/spyder-ide/spyder/pull/24383) - PR: Prevent inline comments that include `import` to hide symbols (Outline), by [@jsbautista](https://github.com/jsbautista) ([24228](https://github.com/spyder-ide/spyder/issues/24228))
+* [PR 24337](https://github.com/spyder-ide/spyder/pull/24337) - PR: Remove mutable defaults for keyword arguments, by [@jsbautista](https://github.com/jsbautista) ([23061](https://github.com/spyder-ide/spyder/issues/23061))
+
+In this release 48 pull requests were closed.
+
+----
+
+## Version 6.1.0a3 (2025-06-05)
+
+### Issues Closed
+
+* [Issue 24504](https://github.com/spyder-ide/spyder/issues/24504) - Error when starting the debugger ([PR 24508](https://github.com/spyder-ide/spyder/pull/24508) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24442](https://github.com/spyder-ide/spyder/issues/24442) - Annotations are not limited to comments ([PR 24491](https://github.com/spyder-ide/spyder/pull/24491) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24423](https://github.com/spyder-ide/spyder/issues/24423) - Add shortcut for `Replace all` action ([PR 24444](https://github.com/spyder-ide/spyder/pull/24444) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24370](https://github.com/spyder-ide/spyder/issues/24370) - Error with Open file dialog on macOS ([PR 24416](https://github.com/spyder-ide/spyder/pull/24416) by [@mrclary](https://github.com/mrclary))
+* [Issue 24306](https://github.com/spyder-ide/spyder/issues/24306) - Add support for `frozenset` to Variable Explorer ([PR 24307](https://github.com/spyder-ide/spyder/pull/24307) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 24280](https://github.com/spyder-ide/spyder/issues/24280) - Error on `PaneEmptyWidget` resize event ([PR 24303](https://github.com/spyder-ide/spyder/pull/24303) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23558](https://github.com/spyder-ide/spyder/issues/23558) - Add support to activate environments with Pixi ([PR 23919](https://github.com/spyder-ide/spyder/pull/23919) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 23415](https://github.com/spyder-ide/spyder/issues/23415) - Spyder fails to launch on MacOS with case-sensitive root volume ([PR 24321](https://github.com/spyder-ide/spyder/pull/24321) by [@mrclary](https://github.com/mrclary))
+* [Issue 22570](https://github.com/spyder-ide/spyder/issues/22570) - Array of strings not displayed in Variable Explorer pane ([PR 24150](https://github.com/spyder-ide/spyder/pull/24150) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 22351](https://github.com/spyder-ide/spyder/issues/22351) - ENH: Show repr() info on a WindowPath variable ([PR 24330](https://github.com/spyder-ide/spyder/pull/24330) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 21894](https://github.com/spyder-ide/spyder/issues/21894) - `conda` gives `error: incomplete escape \U` when trying to install package in the IPython console ([PR 24344](https://github.com/spyder-ide/spyder/pull/24344) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 21683](https://github.com/spyder-ide/spyder/issues/21683) - Viewing older plots drags you down to the newly made plots while the code is running ([PR 24279](https://github.com/spyder-ide/spyder/pull/24279) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 21659](https://github.com/spyder-ide/spyder/issues/21659) - Files are not moved to the operating system trash can after deleting them in Files or Projects ([PR 24382](https://github.com/spyder-ide/spyder/pull/24382) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 21025](https://github.com/spyder-ide/spyder/issues/21025) - Feature: Support creating histograms and showing images for dataframes ([PR 24266](https://github.com/spyder-ide/spyder/pull/24266) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 6853](https://github.com/spyder-ide/spyder/issues/6853) - None displays as NoneType in Variable Explorer ([PR 24330](https://github.com/spyder-ide/spyder/pull/24330) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 4126](https://github.com/spyder-ide/spyder/issues/4126) - Cannot input unicode character with `Ctrl+Shift+U` in the Editor ([PR 24381](https://github.com/spyder-ide/spyder/pull/24381) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 1351](https://github.com/spyder-ide/spyder/issues/1351) - Undocked windows are not reachable by shortcut ([PR 24424](https://github.com/spyder-ide/spyder/pull/24424) by [@jsbautista](https://github.com/jsbautista))
+
+In this release 17 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 24536](https://github.com/spyder-ide/spyder/pull/24536) - PR: Update `spyder-kernels` to 3.1.0a2 (for Spyder 6.1.0a3), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24508](https://github.com/spyder-ide/spyder/pull/24508) - PR: Catch any error when creating a new Pdb history session (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([24504](https://github.com/spyder-ide/spyder/issues/24504))
+* [PR 24507](https://github.com/spyder-ide/spyder/pull/24507) - PR: Fix Remote client tests by passing `ClientSession` loop when closing APIs (Jupyter and Files APIs), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24493](https://github.com/spyder-ide/spyder/pull/24493) - PR: Increase minimal supported Python version to 3.9, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24491](https://github.com/spyder-ide/spyder/pull/24491) - PR: Make editor annotations be limited to comments, by [@jsbautista](https://github.com/jsbautista) ([24442](https://github.com/spyder-ide/spyder/issues/24442))
+* [PR 24482](https://github.com/spyder-ide/spyder/pull/24482) - PR: Move filter and refresh actions to be part of the corner widgets (Files), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24480](https://github.com/spyder-ide/spyder/pull/24480) - PR: Remove unnecessary margins around `RemoteExplorer` widget (Files), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24445](https://github.com/spyder-ide/spyder/pull/24445) - PR: Change shortcut to transform text to lowercase (Editor), by [@jsbautista](https://github.com/jsbautista)
+* [PR 24444](https://github.com/spyder-ide/spyder/pull/24444) - PR: Add shortcut to find/replace widget to replace all found instances, by [@jsbautista](https://github.com/jsbautista) ([24423](https://github.com/spyder-ide/spyder/issues/24423))
+* [PR 24427](https://github.com/spyder-ide/spyder/pull/24427) - PR: Fix executable used for restarts on macOS, by [@mrclary](https://github.com/mrclary)
+* [PR 24424](https://github.com/spyder-ide/spyder/pull/24424) - PR: Make shortcuts to move to plugins work when they are undocked, by [@jsbautista](https://github.com/jsbautista) ([1351](https://github.com/spyder-ide/spyder/issues/1351))
+* [PR 24416](https://github.com/spyder-ide/spyder/pull/24416) - PR: Fix UnboundLocalError when cancelling the open file dialog, by [@mrclary](https://github.com/mrclary) ([24370](https://github.com/spyder-ide/spyder/issues/24370))
+* [PR 24382](https://github.com/spyder-ide/spyder/pull/24382) - PR : Move files to the OS trash can when deleting them in Files or Projects, by [@jsbautista](https://github.com/jsbautista) ([21659](https://github.com/spyder-ide/spyder/issues/21659))
+* [PR 24381](https://github.com/spyder-ide/spyder/pull/24381) - PR : Change shortcut to transform text to uppercase (Editor), by [@jsbautista](https://github.com/jsbautista) ([4126](https://github.com/spyder-ide/spyder/issues/4126))
+* [PR 24344](https://github.com/spyder-ide/spyder/pull/24344) - PR: Disable magics and commands to call Python package managers in the IPython console, by [@ccordoba12](https://github.com/ccordoba12) ([21894](https://github.com/spyder-ide/spyder/issues/21894))
+* [PR 24331](https://github.com/spyder-ide/spyder/pull/24331) - PR: Rename `PaneEmptyWidget` to `EmptyMessageWidget` (Widgets), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24330](https://github.com/spyder-ide/spyder/pull/24330) - PR: Display `pathlib.Path` variables and `None` in Variable Explorer, by [@jitseniesen](https://github.com/jitseniesen) ([6853](https://github.com/spyder-ide/spyder/issues/6853), [22351](https://github.com/spyder-ide/spyder/issues/22351))
+* [PR 24327](https://github.com/spyder-ide/spyder/pull/24327) - PR: Add ability to filter elements in `ElementsTable`, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24321](https://github.com/spyder-ide/spyder/pull/24321) - PR: Rename resources to Resources in our runtime environment for macOS case-sensitive file systems (Installers), by [@mrclary](https://github.com/mrclary) ([23415](https://github.com/spyder-ide/spyder/issues/23415))
+* [PR 24314](https://github.com/spyder-ide/spyder/pull/24314) - PR: Updater implementation improvements (Installers), by [@mrclary](https://github.com/mrclary)
+* [PR 24311](https://github.com/spyder-ide/spyder/pull/24311) - PR: Remove 6.x branch from weekly scheduled installer build, by [@mrclary](https://github.com/mrclary)
+* [PR 24307](https://github.com/spyder-ide/spyder/pull/24307) - PR: Treat `frozenset` as `set` in Variable Explorer, by [@jitseniesen](https://github.com/jitseniesen) ([24306](https://github.com/spyder-ide/spyder/issues/24306))
+* [PR 24303](https://github.com/spyder-ide/spyder/pull/24303) - PR: Fix error when resizing not visible `PaneEmptyWidget`'s, by [@ccordoba12](https://github.com/ccordoba12) ([24280](https://github.com/spyder-ide/spyder/issues/24280))
+* [PR 24279](https://github.com/spyder-ide/spyder/pull/24279) - PR: Do not scroll to the bottom if last plot is not selected (Plots), by [@jitseniesen](https://github.com/jitseniesen) ([21683](https://github.com/spyder-ide/spyder/issues/21683))
+* [PR 24268](https://github.com/spyder-ide/spyder/pull/24268) - PR: Add support to connect to JupyterHub instances (Remote client), by [@hlouzada](https://github.com/hlouzada)
+* [PR 24266](https://github.com/spyder-ide/spyder/pull/24266) - PR: Plot histogram from dataframe editor (Variable Explorer), by [@jitseniesen](https://github.com/jitseniesen) ([21025](https://github.com/spyder-ide/spyder/issues/21025))
+* [PR 24249](https://github.com/spyder-ide/spyder/pull/24249) - PR: Improve UI of dialog to create new projects, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24150](https://github.com/spyder-ide/spyder/pull/24150) - PR: Show contents of Numpy string arrays in the Variable Explorer, by [@jitseniesen](https://github.com/jitseniesen) ([22570](https://github.com/spyder-ide/spyder/issues/22570))
+* [PR 23986](https://github.com/spyder-ide/spyder/pull/23986) - PR: Add support for displaying remote files (File Explorer, Working Directory), by [@dalthviz](https://github.com/dalthviz)
+* [PR 23919](https://github.com/spyder-ide/spyder/pull/23919) - PR: Support activation of Pixi environments, by [@dalthviz](https://github.com/dalthviz) ([23558](https://github.com/spyder-ide/spyder/issues/23558))
+
+In this release 30 pull requests were closed.
+
+----
+
+## Version 6.1.0a2 (2025-04-22)
+
+### Issues Closed
+
+* [Issue 23951](https://github.com/spyder-ide/spyder/issues/23951) - Multi-Cursor editing uses non-standard mouse shortcuts which cannot be configured ([PR 23463](https://github.com/spyder-ide/spyder/pull/23463) by [@athompson673](https://github.com/athompson673))
+* [Issue 23691](https://github.com/spyder-ide/spyder/issues/23691) - Multi-Cursor paste does not paste entire clipboard, or pastes nothing for some cursors ([PR 24223](https://github.com/spyder-ide/spyder/pull/24223) by [@athompson673](https://github.com/athompson673))
+* [Issue 23607](https://github.com/spyder-ide/spyder/issues/23607) - Remove Editor top bar showing file path ([PR 24194](https://github.com/spyder-ide/spyder/pull/24194) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22354](https://github.com/spyder-ide/spyder/issues/22354) - Provide custom editor widget for given file extension via plugin ([PR 22564](https://github.com/spyder-ide/spyder/pull/22564) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 21197](https://github.com/spyder-ide/spyder/issues/21197) - Minimum size of empty pane is fairly big ([PR 24181](https://github.com/spyder-ide/spyder/pull/24181) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 7794](https://github.com/spyder-ide/spyder/issues/7794) - Allow plugins to hook into File > Open ([PR 22564](https://github.com/spyder-ide/spyder/pull/22564) by [@jitseniesen](https://github.com/jitseniesen))
+
+In this release 6 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 24276](https://github.com/spyder-ide/spyder/pull/24276) - PR: Add new features and improvements for 6.1.0 to our Changelog, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24257](https://github.com/spyder-ide/spyder/pull/24257) - PR: Follow-up to removing `CONF` from `mouse_shortcuts` (Editor), by [@athompson673](https://github.com/athompson673)
+* [PR 24250](https://github.com/spyder-ide/spyder/pull/24250) - PR: Remove `CONF` usage in `MouseShortcutEditor` (Editor), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24223](https://github.com/spyder-ide/spyder/pull/24223) - PR: Add multicursor paste behavior configuration to Preferences (Editor), by [@athompson673](https://github.com/athompson673) ([23691](https://github.com/spyder-ide/spyder/issues/23691))
+* [PR 24213](https://github.com/spyder-ide/spyder/pull/24213) - PR: Update `python-lsp-server` and `qtconsole` subrepos, by [@mrclary](https://github.com/mrclary)
+* [PR 24204](https://github.com/spyder-ide/spyder/pull/24204) - PR: Fix several issues in the Layout plugin, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24194](https://github.com/spyder-ide/spyder/pull/24194) - PR: Add option to show/hide file name toolbar (Editor), by [@jsbautista](https://github.com/jsbautista) ([23607](https://github.com/spyder-ide/spyder/issues/23607))
+* [PR 24181](https://github.com/spyder-ide/spyder/pull/24181) - PR: Add API to display an empty message in any dockable plugin (API), by [@ccordoba12](https://github.com/ccordoba12) ([21197](https://github.com/spyder-ide/spyder/issues/21197))
+* [PR 24144](https://github.com/spyder-ide/spyder/pull/24144) - PR: Use `spyder-updater` to handle updates (Installers), by [@mrclary](https://github.com/mrclary)
+* [PR 24131](https://github.com/spyder-ide/spyder/pull/24131) - PR: Use checksum to verify downloaded asset for updating Spyder (Update manager), by [@mrclary](https://github.com/mrclary)
+* [PR 24014](https://github.com/spyder-ide/spyder/pull/24014) - PR: Return an iterable from `ls` method of `SpyderRemoteFileServicesAPI` (Remote client), by [@hlouzada](https://github.com/hlouzada)
+* [PR 23732](https://github.com/spyder-ide/spyder/pull/23732) - PR: Fixes to make the app work with PySide6, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23720](https://github.com/spyder-ide/spyder/pull/23720) - PR: Refactor Remote Client kernel management, by [@hlouzada](https://github.com/hlouzada)
+* [PR 23463](https://github.com/spyder-ide/spyder/pull/23463) - PR: Make `CodeEditor` mouse shortcuts configurable (Editor), by [@athompson673](https://github.com/athompson673) ([23951](https://github.com/spyder-ide/spyder/issues/23951))
+* [PR 23287](https://github.com/spyder-ide/spyder/pull/23287) - PR: Refactor how the installers are built, by [@mrclary](https://github.com/mrclary)
+* [PR 22564](https://github.com/spyder-ide/spyder/pull/22564) - PR: Allow plugins to hook into file actions (API), by [@jitseniesen](https://github.com/jitseniesen) ([7794](https://github.com/spyder-ide/spyder/issues/7794), [22354](https://github.com/spyder-ide/spyder/issues/22354))
+
+In this release 16 pull requests were closed.
+
+----
+
+## Version 6.1.0a1 (2025-03-13)
+
+### Issues Closed
+
+* [Issue 22830](https://github.com/spyder-ide/spyder/issues/22830) - A couple of errors with PyQt6 ([PR 22846](https://github.com/spyder-ide/spyder/pull/22846) by [@fxjaeckel](https://github.com/fxjaeckel))
+* [Issue 22207](https://github.com/spyder-ide/spyder/issues/22207) - Feature: Select full floating point numbers by double-clicking on them ([PR 22728](https://github.com/spyder-ide/spyder/pull/22728) by [@athompson673](https://github.com/athompson673))
+* [Issue 21264](https://github.com/spyder-ide/spyder/issues/21264) - Request: copy entire line with CTRL+C and no selection ([PR 22480](https://github.com/spyder-ide/spyder/pull/22480) by [@The-Ludwig](https://github.com/The-Ludwig))
+* [Issue 17066](https://github.com/spyder-ide/spyder/issues/17066) - Suggestion: insert paths from PYTHONPATH manager before system's PYTHONPATH ([PR 21769](https://github.com/spyder-ide/spyder/pull/21769) by [@mrclary](https://github.com/mrclary))
+* [Issue 8574](https://github.com/spyder-ide/spyder/issues/8574) - Feature Suggestion: Cut current line ([PR 22480](https://github.com/spyder-ide/spyder/pull/22480) by [@The-Ludwig](https://github.com/The-Ludwig))
+* [Issue 2112](https://github.com/spyder-ide/spyder/issues/2112) - Add multiline editing to the Editor ([PR 22996](https://github.com/spyder-ide/spyder/pull/22996) by [@athompson673](https://github.com/athompson673))
+
+In this release 6 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 23946](https://github.com/spyder-ide/spyder/pull/23946) - PR: Update `spyder-kernels` to 3.1.0a1 (for Spyder 6.1.0a1), by [@dalthviz](https://github.com/dalthviz)
+* [PR 23944](https://github.com/spyder-ide/spyder/pull/23944) - PR: Check async changes to debugger completions (IPython console), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23932](https://github.com/spyder-ide/spyder/pull/23932) - PR: Fix `sig_current_directory_changed` signal of the Working directory plugin, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23754](https://github.com/spyder-ide/spyder/pull/23754) - PR: Fix workflow to run tests with PyQt6 (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23721](https://github.com/spyder-ide/spyder/pull/23721) - PR: Use `AsyncDispatcher` as class decorator (API), by [@hlouzada](https://github.com/hlouzada)
+* [PR 23481](https://github.com/spyder-ide/spyder/pull/23481) - PR: Add `ipython_pygments_lexers` as a new dependency, by [@takluyver](https://github.com/takluyver)
+* [PR 23447](https://github.com/spyder-ide/spyder/pull/23447) - PR: Fix code style for some multicursor tests (Editor), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23381](https://github.com/spyder-ide/spyder/pull/23381) - PR: Add remote filesystem API to the Remote client plugin, by [@hlouzada](https://github.com/hlouzada)
+* [PR 23320](https://github.com/spyder-ide/spyder/pull/23320) - PR: Make `TextEditBaseWidget.__move_line_or_selection` public, by [@athompson673](https://github.com/athompson673)
+* [PR 23118](https://github.com/spyder-ide/spyder/pull/23118) - PR: Add workflow to run tests with PyQt6 (CI), by [@rear1019](https://github.com/rear1019)
+* [PR 23100](https://github.com/spyder-ide/spyder/pull/23100) - PR: Use style functions from `spyder-kernels` (IPython Console), by [@dalthviz](https://github.com/dalthviz)
+* [PR 23079](https://github.com/spyder-ide/spyder/pull/23079) - PR: Update Remote client plugin to the new `spyder-remote-services` API, by [@hlouzada](https://github.com/hlouzada)
+* [PR 22996](https://github.com/spyder-ide/spyder/pull/22996) - PR: Add multi-cursor support to the Editor, by [@athompson673](https://github.com/athompson673) ([2112](https://github.com/spyder-ide/spyder/issues/2112))
+* [PR 22846](https://github.com/spyder-ide/spyder/pull/22846) - PR: Fix error with PyQt6 when pasting code with middle-click on Linux, by [@fxjaeckel](https://github.com/fxjaeckel) ([22830](https://github.com/spyder-ide/spyder/issues/22830))
+* [PR 22728](https://github.com/spyder-ide/spyder/pull/22728) - PR: Select full floating point numbers by double-clicking them, by [@athompson673](https://github.com/athompson673) ([22207](https://github.com/spyder-ide/spyder/issues/22207))
+* [PR 22670](https://github.com/spyder-ide/spyder/pull/22670) - PR: Fix issue where cache keys with spaces are not removed (CI), by [@mrclary](https://github.com/mrclary)
+* [PR 22663](https://github.com/spyder-ide/spyder/pull/22663) - PR: Purge workflow cache weekly, by [@mrclary](https://github.com/mrclary)
+* [PR 22662](https://github.com/spyder-ide/spyder/pull/22662) - PR: Replace `is_anaconda` with `is_conda_env`, by [@mrclary](https://github.com/mrclary)
+* [PR 22642](https://github.com/spyder-ide/spyder/pull/22642) - PR: Simplify min/max required versions of spyder-kernels in the master branch (IPython console), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 22620](https://github.com/spyder-ide/spyder/pull/22620) - PR: Various additional fixes for Qt 6 compatibility, by [@rear1019](https://github.com/rear1019)
+* [PR 22576](https://github.com/spyder-ide/spyder/pull/22576) - PR: Remove `dock_toolbar` attribute from the Editor main widget, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 22480](https://github.com/spyder-ide/spyder/pull/22480) - PR: Copy/cut entire line if nothing is selected (Editor), by [@The-Ludwig](https://github.com/The-Ludwig) ([8574](https://github.com/spyder-ide/spyder/issues/8574), [21264](https://github.com/spyder-ide/spyder/issues/21264))
+* [PR 22465](https://github.com/spyder-ide/spyder/pull/22465) - PR: Update dev version to correctly reflect what `master` is pointing at, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 21891](https://github.com/spyder-ide/spyder/pull/21891) - PR: Pass paths from the Pythonpath manager to the Pylint plugin, by [@znapy](https://github.com/znapy)
+* [PR 21769](https://github.com/spyder-ide/spyder/pull/21769) - PR: Add option to prepend or append Pythonpath Manager paths to `sys.path`, by [@mrclary](https://github.com/mrclary) ([17066](https://github.com/spyder-ide/spyder/issues/17066))
+
+In this release 25 pull requests were closed.
+
+----
+
+## Version 6.0.8 (2025-08-26)
+
+### Important fixes
+
+* Fix input method positioning for the Editor and IPython Console.
+
+### API changes
+
+* Add `spyder_conf_version` and `old_spyder_conf_version` properties to `SpyderConfigurationAccessor`.
+
+### Issues Closed
+
+* [Issue 24561](https://github.com/spyder-ide/spyder/issues/24561) - Input method is not located in the right position in Spyder 6 ([PR 24575](https://github.com/spyder-ide/spyder/pull/24575) by [@athompson673](https://github.com/athompson673))
+
+In this release 1 issue was closed.
+
+### Pull Requests Merged
+
+* [PR 24888](https://github.com/spyder-ide/spyder/pull/24888) - PR: Recreate run config parameters if necessary (Profiler), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24693](https://github.com/spyder-ide/spyder/pull/24693) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 24575](https://github.com/spyder-ide/spyder/pull/24575) - PR: Fix input method positioning (Editor/IPython console), by [@athompson673](https://github.com/athompson673) ([24561](https://github.com/spyder-ide/spyder/issues/24561))
+
+In this release 3 pull requests were closed.
+
+----
+
+## Version 6.0.7 (2025-05-22)
+
+### Important fixes
+
+* Fix crash at startup on Windows when Conda is not available.
+* Fix failure to show plots in the Plots pane due to faulty `traitlets` versions.
+
+### Issues Closed
+
+* [Issue 24421](https://github.com/spyder-ide/spyder/issues/24421) - Spyder 6.0.6 crashes at startup ([PR 24448](https://github.com/spyder-ide/spyder/pull/24448) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24390](https://github.com/spyder-ide/spyder/issues/24390) - Inline plots are not working due to faulty `traitlets` versions ([PR 24450](https://github.com/spyder-ide/spyder/pull/24450) by [@ccordoba12](https://github.com/ccordoba12))
+
+In this release 2 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 24458](https://github.com/spyder-ide/spyder/pull/24458) - PR: Update `spyder-kernels` to 3.0.5 (for Spyder 6.0.7), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24450](https://github.com/spyder-ide/spyder/pull/24450) - PR: Require a minimal version of the `traitlets` package (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([24390](https://github.com/spyder-ide/spyder/issues/24390))
+* [PR 24448](https://github.com/spyder-ide/spyder/pull/24448) - PR: Fix hard crash when checking conda for cached kernels (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([24421](https://github.com/spyder-ide/spyder/issues/24421))
+* [PR 24425](https://github.com/spyder-ide/spyder/pull/24425) - PR: Fix cached kernels on Windows for CIs, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24399](https://github.com/spyder-ide/spyder/pull/24399) - PR: Try to decrease `test_dedicated_consoles` flakyness (CI/Tests), by [@dalthviz](https://github.com/dalthviz)
+
+In this release 5 pull requests were closed.
+
+----
+
+## Version 6.0.6 (2025-05-14)
+
+### New features
+
+* Make Editor annotations (like `FIXME` or `HINT`) work in lowercase.
+* Retore `Quit` action to the the IPython console context menu.
+* Don't advance line when running code if there's selected text in the Editor.
+
+### Important fixes
+
+* Prevent breakpoints from disappearing when formatting code.
+* Fix remote connections error when using the `Key file` authentication method.
+* Respect case sensitivity of working directory when running code.
+* Disable fullscreen mode when running on the Windows Subsystem for Linux.
+* Several fixes to prevent the Editor and Find panes from taking too much horizontal space.
+* Show a better error message when failing to open objects in the Variable Explorer due to a mismatch of Python versions.
+* Fix opening Files pane context menu when clicking on its blank area.
+* Remove `QtWebEngine` requirement to show the `Help Spyder` action.
+* Prevent `Matplotlib` cache font message from being displayed.
+* Ensure color scheme changes are applied to all the open files.
+
+### Issues Closed
+
+* [Issue 24318](https://github.com/spyder-ide/spyder/issues/24318) - Typo in updating script ([PR 24322](https://github.com/spyder-ide/spyder/pull/24322) by [@mrclary](https://github.com/mrclary))
+* [Issue 24281](https://github.com/spyder-ide/spyder/issues/24281) - `FileNotFoundError` when removing autosave file ([PR 24329](https://github.com/spyder-ide/spyder/pull/24329) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24205](https://github.com/spyder-ide/spyder/issues/24205) - Cannot open context menu when right-clicking the blank area of Files pane ([PR 24299](https://github.com/spyder-ide/spyder/pull/24299) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24188](https://github.com/spyder-ide/spyder/issues/24188) - Find pane is too wide after searching for a long string ([PR 24239](https://github.com/spyder-ide/spyder/pull/24239) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24153](https://github.com/spyder-ide/spyder/issues/24153) - Error in console with message `Matplotlib is building the font cache; this may take a moment.` ([PR 24176](https://github.com/spyder-ide/spyder/pull/24176) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24132](https://github.com/spyder-ide/spyder/issues/24132) - `The process cannot access the file because it is being used by another process` error when starting a console ([PR 24389](https://github.com/spyder-ide/spyder/pull/24389) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24125](https://github.com/spyder-ide/spyder/issues/24125) - Can't open user defined class in Variable explorer ([PR 24349](https://github.com/spyder-ide/spyder/pull/24349) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24096](https://github.com/spyder-ide/spyder/issues/24096) - Restore Quit action in IPython console context menu ([PR 24145](https://github.com/spyder-ide/spyder/pull/24145) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 24094](https://github.com/spyder-ide/spyder/issues/24094) - ValueError when trying to open a dataframe ([PR 24106](https://github.com/spyder-ide/spyder/pull/24106) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24091](https://github.com/spyder-ide/spyder/issues/24091) - Selecting a single line and running it advances the cursor to the next one ([PR 24112](https://github.com/spyder-ide/spyder/pull/24112) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 24058](https://github.com/spyder-ide/spyder/issues/24058) - Error when updating to 6.0.5: 'libmambapy' has no attribute 'QueryFormat' ([PR 24072](https://github.com/spyder-ide/spyder/pull/24072) by [@mrclary](https://github.com/mrclary))
+* [Issue 23835](https://github.com/spyder-ide/spyder/issues/23835) - Initial runfile changes cwd to lowercase version which fails all code needing case sensitive paths ([PR 24105](https://github.com/spyder-ide/spyder/pull/24105) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23378](https://github.com/spyder-ide/spyder/issues/23378) - Variable Explorer error when class has attribute that references a generator ([PR 24074](https://github.com/spyder-ide/spyder/pull/24074) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23375](https://github.com/spyder-ide/spyder/issues/23375) - Remote connections error with `Key file` authentication method ([PR 24086](https://github.com/spyder-ide/spyder/pull/24086) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22736](https://github.com/spyder-ide/spyder/issues/22736) - In Fullscreen Mode child windows are hidden and have no mouse control in WSL ([PR 24009](https://github.com/spyder-ide/spyder/pull/24009) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22693](https://github.com/spyder-ide/spyder/issues/22693) - Changing the color schema only affects new opened files when using a custom one ([PR 24195](https://github.com/spyder-ide/spyder/pull/24195) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22341](https://github.com/spyder-ide/spyder/issues/22341) - Make Editor annotations work in lower case ([PR 24338](https://github.com/spyder-ide/spyder/pull/24338) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22098](https://github.com/spyder-ide/spyder/issues/22098) - Long folder name breaks window layout ([PR 24315](https://github.com/spyder-ide/spyder/pull/24315) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 21751](https://github.com/spyder-ide/spyder/issues/21751) - Reading large integer error ([PR 24078](https://github.com/spyder-ide/spyder/pull/24078) by [@jitseniesen](https://github.com/jitseniesen))
+* [Issue 16549](https://github.com/spyder-ide/spyder/issues/16549) - Breakpoints disappear when I save a file with the autoformat option toggled on ([PR 24178](https://github.com/spyder-ide/spyder/pull/24178) by [@jsbautista](https://github.com/jsbautista))
+
+In this release 20 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 24407](https://github.com/spyder-ide/spyder/pull/24407) - PR: Update `spyder-kernels` to 3.0.4 (for Spyder 6.0.6), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24397](https://github.com/spyder-ide/spyder/pull/24397) - PR: Sanity check in `setup.py` will mistakenly let Python 2 pass, by [@a-detiste](https://github.com/a-detiste)
+* [PR 24389](https://github.com/spyder-ide/spyder/pull/24389) - PR: Don't use cached kernels on Windows with Conda 25.3.0+ (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([24132](https://github.com/spyder-ide/spyder/issues/24132))
+* [PR 24373](https://github.com/spyder-ide/spyder/pull/24373) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 24372](https://github.com/spyder-ide/spyder/pull/24372) - PR: Update translations for 6.0.6, by [@dalthviz](https://github.com/dalthviz)
+* [PR 24368](https://github.com/spyder-ide/spyder/pull/24368) - PR: Don't display errors when calling `get_value` (IPython console), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24349](https://github.com/spyder-ide/spyder/pull/24349) - PR: Show message when a mismatch of Python versions prevents to deserialize objects (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([24125](https://github.com/spyder-ide/spyder/issues/24125))
+* [PR 24338](https://github.com/spyder-ide/spyder/pull/24338) - PR: Make Editor annotations work in lower case, by [@jsbautista](https://github.com/jsbautista) ([22341](https://github.com/spyder-ide/spyder/issues/22341))
+* [PR 24329](https://github.com/spyder-ide/spyder/pull/24329) - PR: Use modern and more fine-grained error types in autosave module (Editor), by [@ccordoba12](https://github.com/ccordoba12) ([24281](https://github.com/spyder-ide/spyder/issues/24281))
+* [PR 24322](https://github.com/spyder-ide/spyder/pull/24322) - PR: Fix grammatical error in updater script (Installers), by [@mrclary](https://github.com/mrclary) ([24318](https://github.com/spyder-ide/spyder/issues/24318))
+* [PR 24315](https://github.com/spyder-ide/spyder/pull/24315) - PR: Improve UI for long file names (Editor), by [@jsbautista](https://github.com/jsbautista) ([22098](https://github.com/spyder-ide/spyder/issues/22098))
+* [PR 24299](https://github.com/spyder-ide/spyder/pull/24299) - PR: Fix opening context menu when clicking the blank area of Files pane, by [@jsbautista](https://github.com/jsbautista) ([24205](https://github.com/spyder-ide/spyder/issues/24205))
+* [PR 24294](https://github.com/spyder-ide/spyder/pull/24294) - PR: Skip some tests about warnings on Mac because they became flaky, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24273](https://github.com/spyder-ide/spyder/pull/24273) - PR: Remove qtwebengine patch from feedstock for 6.0.5+ (Installers), by [@mrclary](https://github.com/mrclary)
+* [PR 24255](https://github.com/spyder-ide/spyder/pull/24255) - PR: Catch error when `xdg-open` is missing and show message instead (Files), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24245](https://github.com/spyder-ide/spyder/pull/24245) - PR: Remove unnecessary workflow triggers (CI), by [@mrclary](https://github.com/mrclary)
+* [PR 24244](https://github.com/spyder-ide/spyder/pull/24244) - PR: Update workflow actions to address some warnings (CI), by [@mrclary](https://github.com/mrclary)
+* [PR 24239](https://github.com/spyder-ide/spyder/pull/24239) - PR: Fix width of the Find pane when searching for long strings, by [@jsbautista](https://github.com/jsbautista) ([24188](https://github.com/spyder-ide/spyder/issues/24188))
+* [PR 24234](https://github.com/spyder-ide/spyder/pull/24234) - PR: Fix failing tests on macOS (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24227](https://github.com/spyder-ide/spyder/pull/24227) - PR: Kill persistent `python.exe` tasks on Windows test workflows (CI), by [@mrclary](https://github.com/mrclary)
+* [PR 24215](https://github.com/spyder-ide/spyder/pull/24215) - PR: Avoid rounding scaling for figure browser to zero (Plots), by [@oscargus](https://github.com/oscargus)
+* [PR 24195](https://github.com/spyder-ide/spyder/pull/24195) - PR: Fix applying changes to custom color schemes to open files (Editor), by [@jsbautista](https://github.com/jsbautista) ([22693](https://github.com/spyder-ide/spyder/issues/22693))
+* [PR 24178](https://github.com/spyder-ide/spyder/pull/24178) - PR: Restore breakpoints after auto-formatting a file (Editor), by [@jsbautista](https://github.com/jsbautista) ([16549](https://github.com/spyder-ide/spyder/issues/16549))
+* [PR 24176](https://github.com/spyder-ide/spyder/pull/24176) - PR: Add Matplotlib font cache message to benign errors (IPython console), by [@jsbautista](https://github.com/jsbautista) ([24153](https://github.com/spyder-ide/spyder/issues/24153))
+* [PR 24156](https://github.com/spyder-ide/spyder/pull/24156) - PR: Use link to our webpage for donations when no web widgets are available (Application), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24145](https://github.com/spyder-ide/spyder/pull/24145) - PR: Restore `Quit` action in IPython console context menu, by [@jsbautista](https://github.com/jsbautista) ([24096](https://github.com/spyder-ide/spyder/issues/24096))
+* [PR 24114](https://github.com/spyder-ide/spyder/pull/24114) - PR: Drop unnecessary runtime dependency on `setuptools`, by [@juliangilbey](https://github.com/juliangilbey)
+* [PR 24112](https://github.com/spyder-ide/spyder/pull/24112) - PR: Don't advance line when running code if there's selected text (Editor), by [@ccordoba12](https://github.com/ccordoba12) ([24091](https://github.com/spyder-ide/spyder/issues/24091))
+* [PR 24106](https://github.com/spyder-ide/spyder/pull/24106) - PR: Catch error when computing max of columms in dataframe editor (Variable Explorer), by [@ccordoba12](https://github.com/ccordoba12) ([24094](https://github.com/spyder-ide/spyder/issues/24094))
+* [PR 24105](https://github.com/spyder-ide/spyder/pull/24105) - PR: Respect case sensitivity of working directory when running code (IPython console), by [@jsbautista](https://github.com/jsbautista) ([23835](https://github.com/spyder-ide/spyder/issues/23835))
+* [PR 24095](https://github.com/spyder-ide/spyder/pull/24095) - PR: Make the `Help Spyder` action not depend on QtWebEngine (Application), by [@hmaarrfk](https://github.com/hmaarrfk)
+* [PR 24086](https://github.com/spyder-ide/spyder/pull/24086) - PR: Fix connecting to remote host with key file and passphrase (Remote client), by [@ccordoba12](https://github.com/ccordoba12) ([23375](https://github.com/spyder-ide/spyder/issues/23375))
+* [PR 24078](https://github.com/spyder-ide/spyder/pull/24078) - PR: Fix editing of large ints in the Variable Explorer, by [@jitseniesen](https://github.com/jitseniesen) ([21751](https://github.com/spyder-ide/spyder/issues/21751))
+* [PR 24074](https://github.com/spyder-ide/spyder/pull/24074) - PR: Improve message when trying to view object with an attribute that references a generator, by [@jsbautista](https://github.com/jsbautista) ([23378](https://github.com/spyder-ide/spyder/issues/23378))
+* [PR 24072](https://github.com/spyder-ide/spyder/pull/24072) - PR: Revert removing mamba from base environment specification, by [@mrclary](https://github.com/mrclary) ([24058](https://github.com/spyder-ide/spyder/issues/24058))
+* [PR 24042](https://github.com/spyder-ide/spyder/pull/24042) - PR: Skip some tests to make the suite more reliable (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24009](https://github.com/spyder-ide/spyder/pull/24009) - PR: Disable fullscreen mode when running on WSL (Layout), by [@jsbautista](https://github.com/jsbautista) ([22736](https://github.com/spyder-ide/spyder/issues/22736))
+
+In this release 37 pull requests were closed.
+
+----
+
+## Version 6.0.5 (2025-03-26)
+
+### New features
+
+* Add option to the Projects options menu to disable file searches in the Switcher.
+* Support displaying environments with the same name in the IPython Console `New console in environment` menu.
+
+### Important fixes
+
+* Fix `Check for updates at startup` option when an update is declined.
+* Remove `mamba` from Spyder installers.
+* Several improvements to the Variable Explorer messages shown when a variable can't be displayed.
+* Prevent error in `Connect to an existing kernel` dialog when the connection file doesn't exist.
+* Several fixes related to the Run plugin and working directory options used to run and debug files.
+* Fix conda executable validation when creating kernels and improve feedback in case it's not found.
+* Add message related to support for Pixi environments when starting kernels.
+* Improve message related to loading the Spyder icon theme not being possible.
+* Prevent Spyder softlock when lossing focus while the tour is being shown.
+* Fixes to better handle errors when trying to load `.spydata` files in the Variable Explorer.
+* Fix Editor code folding and indent guides for cloned editors.
+
+### Issues Closed
+
+* [Issue 23953](https://github.com/spyder-ide/spyder/issues/23953) - `Check for updates at startup` checkbox is ignored ([PR 24008](https://github.com/spyder-ide/spyder/pull/24008) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23940](https://github.com/spyder-ide/spyder/issues/23940) - Malwarebytes dislikes file: mamba.exe ([PR 24000](https://github.com/spyder-ide/spyder/pull/24000) by [@mrclary](https://github.com/mrclary))
+* [Issue 23866](https://github.com/spyder-ide/spyder/issues/23866) - Difficulty using Project directory as working directory ([PR 23905](https://github.com/spyder-ide/spyder/pull/23905) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23729](https://github.com/spyder-ide/spyder/issues/23729) - `TypeError: 'in <string>' requires string as left operand, not NoneType` when connecting to an existing kernel ([PR 23898](https://github.com/spyder-ide/spyder/pull/23898) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23726](https://github.com/spyder-ide/spyder/issues/23726) - Can not start a console when CWD is a UNC path ([PR 23727](https://github.com/spyder-ide/spyder/pull/23727) by [@impact27](https://github.com/impact27))
+* [Issue 23716](https://github.com/spyder-ide/spyder/issues/23716) - Run file (F5) button in Run Toolbar greyed out after using `Save As...` to save a file ([PR 23955](https://github.com/spyder-ide/spyder/pull/23955) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23694](https://github.com/spyder-ide/spyder/issues/23694) - ModuleNotFoundError while debugging: `debugfile` uses current working directory instead of parent directory of the file being executed ([PR 23892](https://github.com/spyder-ide/spyder/pull/23892) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23677](https://github.com/spyder-ide/spyder/issues/23677) - `ValueError: math domain error` in the Plots pane ([PR 23920](https://github.com/spyder-ide/spyder/pull/23920) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23665](https://github.com/spyder-ide/spyder/issues/23665) - Don't show `Move`/`Undock` actions in new editor windows options menu ([PR 23724](https://github.com/spyder-ide/spyder/pull/23724) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23622](https://github.com/spyder-ide/spyder/issues/23622) - No code folding in a new editor window ([PR 23722](https://github.com/spyder-ide/spyder/pull/23722) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23597](https://github.com/spyder-ide/spyder/issues/23597) - Search and replace case sensitivity and history in editor ([PR 23978](https://github.com/spyder-ide/spyder/pull/23978) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23595](https://github.com/spyder-ide/spyder/issues/23595) - Kernel fails to start in Spyder 6 when conda distribution installation is in a custom path ([PR 23869](https://github.com/spyder-ide/spyder/pull/23869) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 23529](https://github.com/spyder-ide/spyder/issues/23529) - RuntimeError when opening remote console ([PR 23845](https://github.com/spyder-ide/spyder/pull/23845) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23516](https://github.com/spyder-ide/spyder/issues/23516) - Spyder app gets softlocked when lose focus during "Show tour" ([PR 23846](https://github.com/spyder-ide/spyder/pull/23846) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23395](https://github.com/spyder-ide/spyder/issues/23395) - `Consoles > New console in environment` menu not listing all environments ([PR 23632](https://github.com/spyder-ide/spyder/pull/23632) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 23297](https://github.com/spyder-ide/spyder/issues/23297) - Indent guides not shown when its corresponding option is enabled ([PR 23801](https://github.com/spyder-ide/spyder/pull/23801) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23074](https://github.com/spyder-ide/spyder/issues/23074) - `test_pylint.py` throws `Exception: Invalid font prefix "mdi"` when run alone ([PR 23687](https://github.com/spyder-ide/spyder/pull/23687) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22972](https://github.com/spyder-ide/spyder/issues/22972) - Impossible to load .spydata file ([PR 23812](https://github.com/spyder-ide/spyder/pull/23812) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 22913](https://github.com/spyder-ide/spyder/issues/22913) - DataFrame viewer resizes the index column wrongly under certain conditions ([PR 23833](https://github.com/spyder-ide/spyder/pull/23833) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22843](https://github.com/spyder-ide/spyder/issues/22843) - Remote services installation script failed with syntax error ([PR 23968](https://github.com/spyder-ide/spyder/pull/23968) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22629](https://github.com/spyder-ide/spyder/issues/22629) - Format (d) is incorrect in Numpy array viewer ([PR 23782](https://github.com/spyder-ide/spyder/pull/23782) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22554](https://github.com/spyder-ide/spyder/issues/22554) - Can not use Spyder 6 with old conda (4.8.3) ([PR 23869](https://github.com/spyder-ide/spyder/pull/23869) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 22499](https://github.com/spyder-ide/spyder/issues/22499) - Spyder 6 on Windows cannot load Spyder's icon theme --> no start ([PR 23848](https://github.com/spyder-ide/spyder/pull/23848) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 22461](https://github.com/spyder-ide/spyder/issues/22461) - Option to disable Project files search in switcher ([PR 23965](https://github.com/spyder-ide/spyder/pull/23965) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22358](https://github.com/spyder-ide/spyder/issues/22358) - IsADirectoryError when uncompressing spydata file ([PR 23814](https://github.com/spyder-ide/spyder/pull/23814) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 22222](https://github.com/spyder-ide/spyder/issues/22222) - `site-packages` directories in `AppData\Roaming` are not excluded from the Pythonpath manager ([PR 23668](https://github.com/spyder-ide/spyder/pull/23668) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 21995](https://github.com/spyder-ide/spyder/issues/21995) - RuntimeError when restarting a kernel ([PR 23845](https://github.com/spyder-ide/spyder/pull/23845) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 21978](https://github.com/spyder-ide/spyder/issues/21978) - Inconsistency between menu options and button names for `Run Cell` operations ([PR 23781](https://github.com/spyder-ide/spyder/pull/23781) by [@jsbautista](https://github.com/jsbautista))
+
+In this release 28 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 24047](https://github.com/spyder-ide/spyder/pull/24047) - PR: Change donations links from Open Collective to our own page, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24034](https://github.com/spyder-ide/spyder/pull/24034) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 24033](https://github.com/spyder-ide/spyder/pull/24033) - PR: Update translations for 6.0.5 (part 2), by [@dalthviz](https://github.com/dalthviz)
+* [PR 24026](https://github.com/spyder-ide/spyder/pull/24026) - PR: Improve text of option to search files in the switcher (Projects), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24008](https://github.com/spyder-ide/spyder/pull/24008) - PR: Fix `Check for updates at startup` checkbox being ignored when an update is declined (Update manager), by [@jsbautista](https://github.com/jsbautista) ([23953](https://github.com/spyder-ide/spyder/issues/23953))
+* [PR 24006](https://github.com/spyder-ide/spyder/pull/24006) - PR: Update translations for 6.0.5, by [@dalthviz](https://github.com/dalthviz)
+* [PR 24004](https://github.com/spyder-ide/spyder/pull/24004) - PR: More improvements to the message shown when a variable can't be displayed (Variable Explorer), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 24000](https://github.com/spyder-ide/spyder/pull/24000) - PR: Remove mamba from Spyder's installer build and base environment (Installers), by [@mrclary](https://github.com/mrclary) ([23940](https://github.com/spyder-ide/spyder/issues/23940))
+* [PR 23991](https://github.com/spyder-ide/spyder/pull/23991) - PR: Improve message we show when getting a variable fails (Variable Explorer), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23978](https://github.com/spyder-ide/spyder/pull/23978) - PR: Fix case sensitivity and history when searching and replacing text in the Editor, by [@jsbautista](https://github.com/jsbautista) ([23597](https://github.com/spyder-ide/spyder/issues/23597))
+* [PR 23968](https://github.com/spyder-ide/spyder/pull/23968) - PR: Use Bash to run the `spyder-remote-services` installation script (Remote client), by [@ccordoba12](https://github.com/ccordoba12) ([22843](https://github.com/spyder-ide/spyder/issues/22843))
+* [PR 23965](https://github.com/spyder-ide/spyder/pull/23965) - PR: Add option to disable searching files in the switcher (Projects), by [@ccordoba12](https://github.com/ccordoba12) ([22461](https://github.com/spyder-ide/spyder/issues/22461))
+* [PR 23955](https://github.com/spyder-ide/spyder/pull/23955) - PR: Update focused file for Run plugin after a `Save as` operation (Editor), by [@ccordoba12](https://github.com/ccordoba12) ([23716](https://github.com/spyder-ide/spyder/issues/23716))
+* [PR 23954](https://github.com/spyder-ide/spyder/pull/23954) - PR: Allow to set keyboard shortcut for `Run in external terminal` action, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23920](https://github.com/spyder-ide/spyder/pull/23920) - PR: Prevent collapsing splitter widgets in the Plots plugin, by [@jsbautista](https://github.com/jsbautista) ([23677](https://github.com/spyder-ide/spyder/issues/23677))
+* [PR 23918](https://github.com/spyder-ide/spyder/pull/23918) - PR: Add message for Pixi created envs when conda executable is not found (IPython Console), by [@dalthviz](https://github.com/dalthviz)
+* [PR 23905](https://github.com/spyder-ide/spyder/pull/23905) - PR: Set the current working directory used by the Run plugin directly in the Working directory plugin, by [@ccordoba12](https://github.com/ccordoba12) ([23866](https://github.com/spyder-ide/spyder/issues/23866))
+* [PR 23903](https://github.com/spyder-ide/spyder/pull/23903) - PR: Fix text being cropped in some config pages (Preferences), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23902](https://github.com/spyder-ide/spyder/pull/23902) - PR: Various minor fixes, by [@rear1019](https://github.com/rear1019)
+* [PR 23898](https://github.com/spyder-ide/spyder/pull/23898) - PR: Catch error when trying to connect to a non-existing connection file (IPython console), by [@jsbautista](https://github.com/jsbautista) ([23729](https://github.com/spyder-ide/spyder/issues/23729))
+* [PR 23892](https://github.com/spyder-ide/spyder/pull/23892) - PR: Declare `File` as super context when Run plugin is created, by [@ccordoba12](https://github.com/ccordoba12) ([23694](https://github.com/spyder-ide/spyder/issues/23694))
+* [PR 23876](https://github.com/spyder-ide/spyder/pull/23876) - PR: Update Ubuntu to 22.04 because the 20.04 image will be removed (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23869](https://github.com/spyder-ide/spyder/pull/23869) - PR: Add validation for conda version, raise error if using version <4.9 and if conda executable can't be detected (IPython Console), by [@dalthviz](https://github.com/dalthviz) ([23595](https://github.com/spyder-ide/spyder/issues/23595), [22554](https://github.com/spyder-ide/spyder/issues/22554))
+* [PR 23848](https://github.com/spyder-ide/spyder/pull/23848) - PR: Give a more informative error message if font load fails while launching Spyder (Main window), by [@dalthviz](https://github.com/dalthviz) ([22499](https://github.com/spyder-ide/spyder/issues/22499))
+* [PR 23846](https://github.com/spyder-ide/spyder/pull/23846) - PR: Close tour when it loses focus, by [@jsbautista](https://github.com/jsbautista) ([23516](https://github.com/spyder-ide/spyder/issues/23516))
+* [PR 23845](https://github.com/spyder-ide/spyder/pull/23845) - PR: Make `infowidget` a `property` to prevent errors when it's garbage collected (IPython console), by [@jsbautista](https://github.com/jsbautista) ([23529](https://github.com/spyder-ide/spyder/issues/23529), [21995](https://github.com/spyder-ide/spyder/issues/21995))
+* [PR 23841](https://github.com/spyder-ide/spyder/pull/23841) - PR: Fix running `test_update_outline` on CI, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23833](https://github.com/spyder-ide/spyder/pull/23833) - PR: Adjust index column to contents when clicking the button for that in dataframe editor (Variable Explorer), by [@jsbautista](https://github.com/jsbautista) ([22913](https://github.com/spyder-ide/spyder/issues/22913))
+* [PR 23814](https://github.com/spyder-ide/spyder/pull/23814) - PR: Ignore `OSError`  when trying to load data (Variable Explorer), by [@dalthviz](https://github.com/dalthviz) ([22358](https://github.com/spyder-ide/spyder/issues/22358))
+* [PR 23812](https://github.com/spyder-ide/spyder/pull/23812) - PR: Handle `TypeError` when loading a `.spydata` file (Variable Explorer), by [@dalthviz](https://github.com/dalthviz) ([22972](https://github.com/spyder-ide/spyder/issues/22972))
+* [PR 23801](https://github.com/spyder-ide/spyder/pull/23801) - PR: Fix indent guides at startup and for cloned editors (Editor), by [@ccordoba12](https://github.com/ccordoba12) ([23297](https://github.com/spyder-ide/spyder/issues/23297))
+* [PR 23788](https://github.com/spyder-ide/spyder/pull/23788) - PR: Fix some issues in our test suite (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23782](https://github.com/spyder-ide/spyder/pull/23782) - PR: Fix format specifier for integers in array and dataframe editors (Variable explorer), by [@jsbautista](https://github.com/jsbautista) ([22629](https://github.com/spyder-ide/spyder/issues/22629))
+* [PR 23781](https://github.com/spyder-ide/spyder/pull/23781) - PR: Fix inconsistency between menu entries and button tooltips for Run cell buttons (Editor), by [@jsbautista](https://github.com/jsbautista) ([21978](https://github.com/spyder-ide/spyder/issues/21978))
+* [PR 23748](https://github.com/spyder-ide/spyder/pull/23748) - PR: Try to recover files from autosave before the main window is visible (Editor), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23727](https://github.com/spyder-ide/spyder/pull/23727) - PR: Add string that contains `UNC` to benign errors (IPython console), by [@impact27](https://github.com/impact27) ([23726](https://github.com/spyder-ide/spyder/issues/23726))
+* [PR 23724](https://github.com/spyder-ide/spyder/pull/23724) - PR: Don't show move, undock and close actions in the Options menu of new editor windows, by [@jsbautista](https://github.com/jsbautista) ([23665](https://github.com/spyder-ide/spyder/issues/23665))
+* [PR 23722](https://github.com/spyder-ide/spyder/pull/23722) - PR: Fix code folding in cloned editors (Editor), by [@jsbautista](https://github.com/jsbautista) ([23622](https://github.com/spyder-ide/spyder/issues/23622))
+* [PR 23687](https://github.com/spyder-ide/spyder/pull/23687) - PR: Set icon in constructor for `ConfigDialog` (Widgets), by [@ccordoba12](https://github.com/ccordoba12) ([23074](https://github.com/spyder-ide/spyder/issues/23074))
+* [PR 23668](https://github.com/spyder-ide/spyder/pull/23668) - PR: Prevent to add `site-packages` directories placed inside `AppData` ones to the Pythonpath manager, by [@jsbautista](https://github.com/jsbautista) ([22222](https://github.com/spyder-ide/spyder/issues/22222))
+* [PR 23632](https://github.com/spyder-ide/spyder/pull/23632) - PR: Show environments with the same name in different paths in the `New console in environment` menu, by [@jsbautista](https://github.com/jsbautista) ([23395](https://github.com/spyder-ide/spyder/issues/23395))
+* [PR 23278](https://github.com/spyder-ide/spyder/pull/23278) - PR: Reduce calls to get environment variables in `SpyderKernelSpec` and raise timeout threshold to do that, by [@mrclary](https://github.com/mrclary)
+* [PR 23239](https://github.com/spyder-ide/spyder/pull/23239) - PR: Update Spyder conda builds for PRs to accommodate split packaging (Installers), by [@mrclary](https://github.com/mrclary)
+
+In this release 43 pull requests were closed.
+
+----
+
+## Version 6.0.4 (2025-02-06)
+
+### New features
+
+* Add command line option to connect to an existing kernel at startup.
+* Display a button to select an entire row when hovering it in the Variable Explorer.
+
+### Important fixes
+
+* Fix error in debugger with Python 3.12.5+ (`_pdbcmd_print_frame_status is not defined` message).
+* Improve messages shown when a variable can't be viewed due to a missing module.
+* Add validations when doing color theme changes.
+* Fix error when executing in a dedicated console with an interpreter without a valid version of `spyder-kernels` installed.
+* Fix setting run configurations per file for multiple runners (e.g. the IPython console and Debugger).
+* Fix errors related to the update logic of our standalone installers.
+* Make shortcuts that control the Debugger global again.
+* Show debugger buttons in the main toolbar while executing code in debugging mode.
+* Restore functionality to select a custom interpreter from the statusbar.
+* Fix thumbnails keyboard navigation in the Plots pane when their order changes.
+* Handle keyring backend not being available.
 
 ### API changes
 
 * Add `give_focus` kwarg to the `create_client_for_kernel` method of the
   IPython console plugin.
 
+### Issues Closed
+
+* [Issue 23650](https://github.com/spyder-ide/spyder/issues/23650) - Spyder 6 standalone installer - automatic update only works with bash not zsh ([PR 23660](https://github.com/spyder-ide/spyder/pull/23660) by [@mrclary](https://github.com/mrclary))
+* [Issue 23497](https://github.com/spyder-ide/spyder/issues/23497) - Open project command line option conflicts with the new connect to kernel one ([PR 23498](https://github.com/spyder-ide/spyder/pull/23498) by [@Social-Mean](https://github.com/Social-Mean))
+* [Issue 23484](https://github.com/spyder-ide/spyder/issues/23484) - Spyder 6.0.3 can't display tracebacks in the IPython console when using Python 3.8 ([PR 23477](https://github.com/spyder-ide/spyder/pull/23477) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23361](https://github.com/spyder-ide/spyder/issues/23361) - RuntimeError when setting Python interpreter ([PR 23410](https://github.com/spyder-ide/spyder/pull/23410) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23313](https://github.com/spyder-ide/spyder/issues/23313) - The Chinese input method blocks the input content. ([PR 23316](https://github.com/spyder-ide/spyder/pull/23316) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23237](https://github.com/spyder-ide/spyder/issues/23237) - UnboundLocalError when checking for updates on non-recognized platforms ([PR 23263](https://github.com/spyder-ide/spyder/pull/23263) by [@mrclary](https://github.com/mrclary))
+* [Issue 23232](https://github.com/spyder-ide/spyder/issues/23232) - Purge cache workflow has been failing since #22791 ([PR 23255](https://github.com/spyder-ide/spyder/pull/23255) by [@mrclary](https://github.com/mrclary))
+* [Issue 23208](https://github.com/spyder-ide/spyder/issues/23208) - The control debugger buttons are hidden from the main toolbar when code is executed ([PR 23273](https://github.com/spyder-ide/spyder/pull/23273) by [@athompson673](https://github.com/athompson673))
+* [Issue 23130](https://github.com/spyder-ide/spyder/issues/23130) - Add command line option to connect to an existing kernel ([PR 23444](https://github.com/spyder-ide/spyder/pull/23444) by [@Social-Mean](https://github.com/Social-Mean))
+* [Issue 23124](https://github.com/spyder-ide/spyder/issues/23124) - PermissionError when writing kernel connection file ([PR 23230](https://github.com/spyder-ide/spyder/pull/23230) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 23076](https://github.com/spyder-ide/spyder/issues/23076) - Alt + Return runs the cell in the currently opened file instead of the last cell ([PR 23505](https://github.com/spyder-ide/spyder/pull/23505) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22970](https://github.com/spyder-ide/spyder/issues/22970) - Custom syntax highlighting theme has been removed / Spyder crashes when a custom syntax highlighting theme has as color an invalid hex value ([PR 23524](https://github.com/spyder-ide/spyder/pull/23524) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22844](https://github.com/spyder-ide/spyder/issues/22844) - Spyder can't open files with spaces from the Windows Explorer
+* [Issue 22834](https://github.com/spyder-ide/spyder/issues/22834) - Error when checking for updates ([PR 23420](https://github.com/spyder-ide/spyder/pull/23420) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22722](https://github.com/spyder-ide/spyder/issues/22722) - Debugger keyboard shortcuts should also work when console has focus ([PR 23452](https://github.com/spyder-ide/spyder/pull/23452) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22697](https://github.com/spyder-ide/spyder/issues/22697) - Not possible to change default environment from the status bar in Spyder 6 ([PR 23578](https://github.com/spyder-ide/spyder/pull/23578) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22673](https://github.com/spyder-ide/spyder/issues/22673) - Ctrl+Shift+F12 doesn't stop debugging in Spyder 6 ([PR 23369](https://github.com/spyder-ide/spyder/pull/23369) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 22623](https://github.com/spyder-ide/spyder/issues/22623) - Crash when it's not possible to save an option securely ([PR 23598](https://github.com/spyder-ide/spyder/pull/23598) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22524](https://github.com/spyder-ide/spyder/issues/22524) - Not possible to select rows in the Variable Explorer when using Spyder 6 ([PR 23376](https://github.com/spyder-ide/spyder/pull/23376) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22500](https://github.com/spyder-ide/spyder/issues/22500) - `name '_pdbcmd_print_frame_status' is not defined` message when debugging ([PR 23648](https://github.com/spyder-ide/spyder/pull/23648) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22496](https://github.com/spyder-ide/spyder/issues/22496) - Debug File (Ctrl+F5) does not respect working directory in Run configuration ([PR 23580](https://github.com/spyder-ide/spyder/pull/23580) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 22458](https://github.com/spyder-ide/spyder/issues/22458) - Arrow keys agnostic to reordering Plots pane (Spyder 6) ([PR 23417](https://github.com/spyder-ide/spyder/pull/23417) by [@ccordoba12](https://github.com/ccordoba12))
+* [Issue 21884](https://github.com/spyder-ide/spyder/issues/21884) - AttributeError when executing in a dedicated console and the interpreter was set to an environment without spyder-kernels installed/correct version installed ([PR 23511](https://github.com/spyder-ide/spyder/pull/23511) by [@jsbautista](https://github.com/jsbautista))
+* [Issue 12913](https://github.com/spyder-ide/spyder/issues/12913) - ValueError when trying to copy a variable in the Variable Explorer ([PR 23460](https://github.com/spyder-ide/spyder/pull/23460) by [@ccordoba12](https://github.com/ccordoba12))
+
+In this release 24 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 23662](https://github.com/spyder-ide/spyder/pull/23662) - PR: Update `spyder-kernels` to 3.0.3, by [@dalthviz](https://github.com/dalthviz)
+* [PR 23660](https://github.com/spyder-ide/spyder/pull/23660) - PR: Disable shell history for both zsh and bash when installing update for macOS (Installers), by [@mrclary](https://github.com/mrclary) ([23650](https://github.com/spyder-ide/spyder/issues/23650))
+* [PR 23648](https://github.com/spyder-ide/spyder/pull/23648) - PR: Fix error in debugger with Python 3.12.5+ , by [@ccordoba12](https://github.com/ccordoba12) ([22500](https://github.com/spyder-ide/spyder/issues/22500))
+* [PR 23647](https://github.com/spyder-ide/spyder/pull/23647) - PR: Update translations from Crowdin, by [@spyder-bot](https://github.com/spyder-bot)
+* [PR 23646](https://github.com/spyder-ide/spyder/pull/23646) - PR: Update translations for 6.0.4 (part 2), by [@dalthviz](https://github.com/dalthviz)
+* [PR 23633](https://github.com/spyder-ide/spyder/pull/23633) - PR: Improve functionality for color scheme Cancel button (Preferences), by [@jsbautista](https://github.com/jsbautista)
+* [PR 23613](https://github.com/spyder-ide/spyder/pull/23613) - PR: Update translations for 6.0.4, by [@dalthviz](https://github.com/dalthviz)
+* [PR 23598](https://github.com/spyder-ide/spyder/pull/23598) - PR: Catch error when there's no keyring backend available (Config), by [@ccordoba12](https://github.com/ccordoba12) ([22623](https://github.com/spyder-ide/spyder/issues/22623))
+* [PR 23580](https://github.com/spyder-ide/spyder/pull/23580) - PR: Fix setting custom run configurations for multiple executors (Run), by [@ccordoba12](https://github.com/ccordoba12) ([22496](https://github.com/spyder-ide/spyder/issues/22496))
+* [PR 23578](https://github.com/spyder-ide/spyder/pull/23578) - PR: Restore functionality to open Main interpreter preferences from Python env statusbar widget, by [@jsbautista](https://github.com/jsbautista) ([22697](https://github.com/spyder-ide/spyder/issues/22697))
+* [PR 23562](https://github.com/spyder-ide/spyder/pull/23562) - PR: Give more descriptive names to the shortcuts that control the Debugger, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23524](https://github.com/spyder-ide/spyder/pull/23524) - PR : Add validation for theme color changes (Preferences), by [@jsbautista](https://github.com/jsbautista) ([22970](https://github.com/spyder-ide/spyder/issues/22970))
+* [PR 23513](https://github.com/spyder-ide/spyder/pull/23513) - PR: Improve reliability of some tests and fix teardown error for another one, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23511](https://github.com/spyder-ide/spyder/pull/23511) - PR: Fix error when executing in a dedicated console and the interpreter doesn't have spyder-kernels installed or its right version, by [@jsbautista](https://github.com/jsbautista) ([21884](https://github.com/spyder-ide/spyder/issues/21884))
+* [PR 23505](https://github.com/spyder-ide/spyder/pull/23505) - PR: Fix Re-run cell when the last executed cell is not in the current file (Run), by [@ccordoba12](https://github.com/ccordoba12) ([23076](https://github.com/spyder-ide/spyder/issues/23076))
+* [PR 23498](https://github.com/spyder-ide/spyder/pull/23498) - PR: Fix `--connect-to-kernel` cli option when a project is loaded at startup, by [@Social-Mean](https://github.com/Social-Mean) ([23497](https://github.com/spyder-ide/spyder/issues/23497))
+* [PR 23477](https://github.com/spyder-ide/spyder/pull/23477) - PR: Filter frames that come from Spyder-kernels in tracebacks and fix tracebacks in Python 3.8 (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([23484](https://github.com/spyder-ide/spyder/issues/23484))
+* [PR 23460](https://github.com/spyder-ide/spyder/pull/23460) - PR: Avoid error when getting an object's value to copy it (Variable Explorer), by [@ccordoba12](https://github.com/ccordoba12) ([12913](https://github.com/spyder-ide/spyder/issues/12913))
+* [PR 23452](https://github.com/spyder-ide/spyder/pull/23452) - PR: Make shortcuts for actions that control the debugger global again, by [@jsbautista](https://github.com/jsbautista) ([22722](https://github.com/spyder-ide/spyder/issues/22722))
+* [PR 23444](https://github.com/spyder-ide/spyder/pull/23444) - PR: Add command line option to connect to an existing kernel at startup (IPython console), by [@Social-Mean](https://github.com/Social-Mean) ([23130](https://github.com/spyder-ide/spyder/issues/23130))
+* [PR 23420](https://github.com/spyder-ide/spyder/pull/23420) - PR: Catch error when checking for updates (Update Manager), by [@jsbautista](https://github.com/jsbautista) ([22834](https://github.com/spyder-ide/spyder/issues/22834))
+* [PR 23417](https://github.com/spyder-ide/spyder/pull/23417) - PR: Recreate thumbnails list after dropping one in a new position (Plots), by [@ccordoba12](https://github.com/ccordoba12) ([22458](https://github.com/spyder-ide/spyder/issues/22458))
+* [PR 23410](https://github.com/spyder-ide/spyder/pull/23410) - PR: Avoid error in `PathComboBox` (Widgets), by [@ccordoba12](https://github.com/ccordoba12) ([23361](https://github.com/spyder-ide/spyder/issues/23361))
+* [PR 23390](https://github.com/spyder-ide/spyder/pull/23390) - PR: Add missing `__init__()` calls in a couple of places, by [@rear1019](https://github.com/rear1019)
+* [PR 23384](https://github.com/spyder-ide/spyder/pull/23384) - PR: Don't install `spyder-boilerplate` testing plugin in editable mode (CI), by [@juliangilbey](https://github.com/juliangilbey)
+* [PR 23377](https://github.com/spyder-ide/spyder/pull/23377) - PR: Improve message when a variable can't be viewed due to a missing module (Variable Explorer), by [@jsbautista](https://github.com/jsbautista)
+* [PR 23376](https://github.com/spyder-ide/spyder/pull/23376) - PR: Display a button to select the entire row when hovering it in `CollectionsEditor` (Variable Explorer), by [@ccordoba12](https://github.com/ccordoba12) ([22524](https://github.com/spyder-ide/spyder/issues/22524))
+* [PR 23369](https://github.com/spyder-ide/spyder/pull/23369) - PR: Fix shortcut to stop the debugger, by [@jsbautista](https://github.com/jsbautista) ([22673](https://github.com/spyder-ide/spyder/issues/22673))
+* [PR 23360](https://github.com/spyder-ide/spyder/pull/23360) - PR: Fix detecting Micromamba on Windows for kernel activation (IPython console), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23327](https://github.com/spyder-ide/spyder/pull/23327) - PR: Replace set with list when searching for installed program, by [@mrclary](https://github.com/mrclary)
+* [PR 23316](https://github.com/spyder-ide/spyder/pull/23316) - PR: Prevent Chinese input method to block edit input area, by [@ccordoba12](https://github.com/ccordoba12) ([23313](https://github.com/spyder-ide/spyder/issues/23313))
+* [PR 23273](https://github.com/spyder-ide/spyder/pull/23273) - PR: Don't hide control debugger buttons from main toolbar while executing, by [@athompson673](https://github.com/athompson673) ([23208](https://github.com/spyder-ide/spyder/issues/23208))
+* [PR 23263](https://github.com/spyder-ide/spyder/pull/23263) - PR: Skip checking for updates on unsupported platforms, by [@mrclary](https://github.com/mrclary) ([23237](https://github.com/spyder-ide/spyder/issues/23237))
+* [PR 23255](https://github.com/spyder-ide/spyder/pull/23255) - PR: Fix invalid workflow issue with `purge_cache.yml`, by [@mrclary](https://github.com/mrclary) ([23232](https://github.com/spyder-ide/spyder/issues/23232))
+* [PR 23254](https://github.com/spyder-ide/spyder/pull/23254) - PR: Set python_min environment variable for subrepo conda package builds, by [@mrclary](https://github.com/mrclary)
+* [PR 23231](https://github.com/spyder-ide/spyder/pull/23231) - PR: Improve reporting status and logger messages (Remote client), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 23230](https://github.com/spyder-ide/spyder/pull/23230) - PR: Improve displaying several kernel error messages (IPython console), by [@ccordoba12](https://github.com/ccordoba12) ([23124](https://github.com/spyder-ide/spyder/issues/23124))
+* [PR 23141](https://github.com/spyder-ide/spyder/pull/23141) - PR: Update `setup.py` to accommodate the Conda-forge package split (Installation), by [@mrclary](https://github.com/mrclary)
+
+In this release 38 pull requests were closed.
+
 ----
 
-## Version 6.0.3 (2024/12/10)
+## Version 6.0.3 (2024-12-10)
 
 ### Important fixes
 
@@ -116,7 +1991,7 @@ In this release 37 pull requests were closed.
 
 ----
 
-## Version 6.0.2 (2024/10/31)
+## Version 6.0.2 (2024-10-31)
 
 ### Important fixes
 
@@ -191,7 +2066,7 @@ In this release 31 pull requests were closed.
 
 ----
 
-## Version 6.0.1 (2024/09/23)
+## Version 6.0.1 (2024-09-23)
 
 ### Important fixes
 

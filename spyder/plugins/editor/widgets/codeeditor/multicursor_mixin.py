@@ -17,9 +17,10 @@ from qtpy.QtCore import Qt, QTimer, Slot
 from qtpy.QtGui import (
     QColor, QFontMetrics, QPaintEvent, QPainter, QTextCursor, QKeyEvent
 )
-from qtpy.QtWidgets import QApplication
+from qtpy.QtWidgets import QApplication, QMessageBox
 
 # Local imports
+from spyder.api.translations import _
 from spyder.plugins.editor.api.decoration import TextDecoration
 from spyder.utils.palette import SpyderPalette
 
@@ -51,6 +52,7 @@ class MultiCursorMixin:
         self.painted.connect(self.paint_cursors)
         self.multi_cursor_ignore_history = False
         self._drag_cursor = None
+        self.last_append_direction = 0
 
     def toggle_multi_cursor(self, enabled):
         """Enable/disable multi-cursor editing."""
@@ -59,12 +61,6 @@ class MultiCursorMixin:
         # TODO: Any restrictions on enabling? only python-like? only code?
         if not enabled:
             self.clear_extra_cursors()
-
-    def add_cursor(self, cursor: QTextCursor):
-        """Add this cursor to the list of extra cursors"""
-        if self.multi_cursor_enabled:
-            self.extra_cursors.append(cursor)
-            self.merge_extra_cursors(True)
 
     def add_column_cursor(self, event):
         """
@@ -76,14 +72,28 @@ class MultiCursorMixin:
 
         self.multi_cursor_ignore_history = True
 
-        # Ctrl-Shift-Alt click adds colum of cursors towards primary
-        # cursor
+        # Ctrl-Shift-Alt click adds colum of cursors towards primary cursor
         cursor_for_pos = self.cursorForPosition(event.pos())
         first_cursor = self.textCursor()
         anchor_block = first_cursor.block()
         anchor_col = first_cursor.anchor() - anchor_block.position()
         pos_block = cursor_for_pos.block()
         pos_col = cursor_for_pos.positionInBlock()
+
+        # Warn user of potentially large number of cursors
+        if abs(anchor_block.blockNumber() - pos_block.blockNumber()) >= 1000:
+            response = QMessageBox.warning(
+                self,
+                _("Large number of cursors!"),
+                _(
+                    "A large numbers of text cursors can cause Spyder to "
+                    "become unresponsive. Do you want to continue?"
+                ),
+                QMessageBox.Ok | QMessageBox.Cancel
+            )
+            if not response == QMessageBox.Ok:
+                self.multi_cursor_ignore_history = False
+                return
 
         # Move primary cursor to pos_col
         p_col = min(len(anchor_block.text()), pos_col)
@@ -111,10 +121,12 @@ class MultiCursorMixin:
                 p_col = min(len(block.text()), pos_col)
                 cursor.setPosition(block.position() + p_col,
                                    QTextCursor.MoveMode.KeepAnchor)
-                self.add_cursor(cursor)
+                self.extra_cursors.append(cursor)
 
+        self.merge_extra_cursors(True)
         self.multi_cursor_ignore_history = False
         self.cursorPositionChanged.emit()
+        self.last_append_direction = 0
 
     def add_remove_cursor(self, event):
         """Add or remove extra cursor on mouse click event"""
@@ -157,22 +169,40 @@ class MultiCursorMixin:
 
         if not removed_cursor:
             self.setTextCursor(cursor_for_pos)
-            self.add_cursor(old_cursor)
+            self.extra_cursors.append(old_cursor)
+            self.merge_extra_cursors(True)
 
         self.multi_cursor_ignore_history = False
         self.cursorPositionChanged.emit()
+        self.last_append_direction = 0
 
     def add_cursor_up(self):
         if self.multi_cursor_enabled:
-            self.extra_cursors.append(self.textCursor())
+            if not self.extra_cursors:
+                self.last_append_direction = 0
+
+            if self.last_append_direction > 0:  # was appending down
+                del self.extra_cursors[-1]  # undo last
+            else:
+                self.extra_cursors.append(self.textCursor())
+
             self.moveCursor(QTextCursor.MoveOperation.Up)
             self.merge_extra_cursors(True)
+            self.last_append_direction -= 1
 
     def add_cursor_down(self):
         if self.multi_cursor_enabled:
-            self.extra_cursors.append(self.textCursor())
+            if not self.extra_cursors:
+                self.last_append_direction = 0
+
+            if self.last_append_direction < 0:  # was appending up
+                del self.extra_cursors[-1]  # undo last
+            else:
+                self.extra_cursors.append(self.textCursor())
+
             self.moveCursor(QTextCursor.MoveOperation.Down)
             self.merge_extra_cursors(True)
+            self.last_append_direction += 1
 
     def set_extra_cursor_selections(self):
         selections = []
@@ -271,6 +301,12 @@ class MultiCursorMixin:
         # ---- Handle insert
         if key == Qt.Key.Key_Insert and not (ctrl or alt or shift):
             self.overwrite_mode = not self.overwrite_mode
+            return
+
+        # ---- Handle Esc
+        if key == Qt.Key_Escape:
+            self.clear_extra_cursors()
+            self.sig_key_pressed.emit(event)
             return
 
         self.textCursor().beginEditBlock()
@@ -528,8 +564,8 @@ class MultiCursorMixin:
 
     def multi_cursor_paste(self, clip_text):
         """
-        Split clipboard by lines, and paste one line per cursor in position
-        sorted order.
+        Paste one line per cursor or entire clipboard per cursor depending on
+        settings.
         """
         main_cursor = self.textCursor()
         main_cursor.beginEditBlock()
@@ -538,9 +574,15 @@ class MultiCursorMixin:
         self.skip_rstrip = True
         self.sig_will_paste_text.emit(clip_text)
         lines = clip_text.splitlines()
-
-        if len(lines) == 1:
-            lines = itertools.repeat(lines[0])
+        
+        if self.get_conf('multicursor_paste/always_full'):
+            lines = itertools.repeat(clip_text)
+        elif self.get_conf('multicursor_paste/conditional_spread'):
+            if len(lines) != len(cursors):
+                lines = itertools.repeat(clip_text)
+        elif self.get_conf('multicursor_paste/always_spread'):
+            if len(lines) == 1:
+                lines = itertools.repeat(lines[0])
 
         self.multi_cursor_ignore_history = True
         for cursor, text in zip(cursors, lines):
@@ -576,8 +618,8 @@ class MultiCursorMixin:
 
             # re-add extra cursors
             self.clear_extra_cursors()
-            for cursor in new_cursors[:-1]:
-                self.add_cursor(cursor)
+            if self.multi_cursor_enabled:
+                self.extra_cursors = new_cursors[:-1]
             self.setTextCursor(new_cursors[-1])
             self.merge_extra_cursors(merge_increasing)
             self.textCursor().endEditBlock()

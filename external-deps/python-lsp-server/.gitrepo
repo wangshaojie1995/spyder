@@ -6,7 +6,7 @@
 [subrepo]
 	remote = https://github.com/python-lsp/python-lsp-server.git
 	branch = develop
-	commit = eb61ccd97bbe9c58fbde6496a78015ee3c129146
-	parent = 72e992386c3617ecfb957a51e6b910890e931358
+	commit = 40e66dba5f50ef110797c55965b6cd8586e45017
+	parent = 2a22d5f90f2e18c71a1d2ea68edd67fc5b3f2ea2
 	method = merge
-	cmdver = 0.4.3
+	cmdver = 0.4.9

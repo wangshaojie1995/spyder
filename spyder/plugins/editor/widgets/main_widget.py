@@ -12,6 +12,7 @@
 # pylint: disable=R0201
 
 # Standard library imports
+from __future__ import annotations
 from datetime import datetime
 import logging
 import os
@@ -19,39 +20,43 @@ import os.path as osp
 from pathlib import Path
 import re
 import sys
-import time
 from typing import Dict, Optional
 import uuid
 
 # Third party imports
-from qtpy.compat import from_qvariant, getopenfilenames, to_qvariant
-from qtpy.QtCore import QByteArray, Qt, Signal, Slot, QDir
+from lsprotocol import types as lsp
+from qtpy.compat import from_qvariant
+from qtpy.QtCore import QByteArray, Qt, Signal, Slot
 from qtpy.QtGui import QTextCursor
 from qtpy.QtPrintSupport import QAbstractPrintDialog, QPrintDialog, QPrinter
 from qtpy.QtWidgets import (QAction, QActionGroup, QApplication, QDialog,
-                            QFileDialog, QInputDialog, QSplitter,
-                            QVBoxLayout, QWidget)
+                            QSplitter, QVBoxLayout, QWidget)
 
 # Local imports
 from spyder.api.config.decorators import on_conf_change
 from spyder.api.plugins import Plugins
+from spyder.api.translations import _
 from spyder.api.widgets.main_widget import PluginMainWidget
-from spyder.config.base import _, get_conf_path, running_under_pytest
-from spyder.config.utils import (get_edit_filetypes, get_edit_filters,
-                                 get_filter)
-from spyder.plugins.editor.api.panel import Panel
-from spyder.py3compat import qbytearray_to_str, to_text_string
+from spyder.config.base import get_conf_path
 from spyder.utils import encoding, programs, sourcecode
-from spyder.utils.icon_manager import ima
-from spyder.utils.qthelpers import create_action
+from spyder.utils.qthelpers import create_action, qbytearray_to_str
 from spyder.utils.misc import getcwd_or_home
 from spyder.widgets.findreplace import FindReplace
+from spyder.plugins.application.api import ApplicationActions
+from spyder.plugins.editor.api.actions import EditorWidgetActions
 from spyder.plugins.editor.api.run import (
     EditorRunConfiguration, FileRun, SelectionRun, CellRun,
     SelectionContextModificator, ExtraAction)
 from spyder.plugins.editor.utils.autosave import AutosaveForPlugin
+from spyder.plugins.editor.utils.editor import get_default_file_content
 from spyder.plugins.editor.utils.switcher_manager import EditorSwitcherManager
-from spyder.plugins.editor.widgets.codeeditor import CodeEditor
+from spyder.plugins.editor.widgets.codeeditor import (
+    CodeEditor,
+    CodeEditorActions,
+    CodeEditorMenus,
+    CodeEditorContextMenuSections,
+    DocstringContext,
+)
 from spyder.plugins.editor.widgets.editorstack import EditorStack
 from spyder.plugins.editor.widgets.splitter import EditorSplitter
 from spyder.plugins.editor.widgets.window import EditorMainWindow
@@ -60,10 +65,11 @@ from spyder.plugins.editor.utils.bookmarks import (load_bookmarks,
 from spyder.plugins.editor.widgets.status import (CursorPositionStatus,
                                                   EncodingStatus, EOLStatus,
                                                   ReadWriteStatus, VCSStatus)
+from spyder.plugins.languageservices.api.languages import Language
+from spyder.plugins.languageservices.api.uri import uri_as_path
 from spyder.plugins.run.api import (
     RunContext, RunConfigurationMetadata, RunConfiguration,
     SupportedExtensionContexts, ExtendedContext)
-from spyder.widgets.mixins import BaseEditMixin
 from spyder.widgets.printer import SpyderPrinter, SpyderPrintPreviewDialog
 from spyder.widgets.simplecodeeditor import SimpleCodeEditor
 
@@ -71,87 +77,12 @@ from spyder.widgets.simplecodeeditor import SimpleCodeEditor
 logger = logging.getLogger(__name__)
 
 
-class EditorWidgetActions:
-    # File operations
-    NewFile = "New file"
-    OpenLastClosed = "Open last closed"
-    OpenFile = "Open file"
-    RevertFileFromDisk = "Revert file from disk"
-    SaveFile = "Save file"
-    SaveAll = "Save all"
-    SaveAs = "Save As"
-    SaveCopyAs = "save_copy_as_action"
-    PrintPreview = "print_preview_action"
-    Print = "print_action"
-    CloseFile = "Close current file"
-    CloseAll = "Close all"
-    MaxRecentFiles = "max_recent_files_action"
-    ClearRecentFiles = "clear_recent_files_action"
-
-    # Navigation
-    GoToNextFile = "Go to next file"
-    GoToPreviousFile = "Go to previous file"
-
-    # Find/Search operations
-    FindText = "Find text"
-    FindNext = "Find next"
-    FindPrevious = "Find previous"
-    ReplaceText = "Replace text"
-
-    # Source code operations
-    ShowTodoList = "show_todo_list_action"
-    ShowCodeAnalysisList = "show_code_analaysis_action"
-    GoToPreviousWarning = "Previous warning"
-    GoToNextWarning = "Next warning"
-    GoToLastEditLocation = "Last edit location"
-    GoToPreviousCursorPosition = "Previous cursor position"
-    GoToNextCursorPosition = "Next cursor position"
-    WinEOL = "win_eol_action"
-    LinuxEOL = "linux_eol_action"
-    MacEOL = "mac_eol_action"
-    RemoveTrailingSpaces = "remove_trailing_spaces_action"
-    FormatCode = "autoformating"
-    FixIndentation = "fix_indentation_action"
-
-    # Checkable operations
-    ShowBlanks = "blank_spaces_action"
-    ScrollPastEnd = "scroll_past_end_action"
-    ShowIndentGuides = "show_indent_guides_action"
-    ShowCodeFolding = "show_code_folding_action"
-    ShowClassFuncDropdown = "show_class_func_dropdown_action"
-    ShowCodeStyleWarnings = "pycodestyle_action"
-    ShowDoctringWarnings = "pydocstyle_action"
-    UnderlineErrors = "underline_errors_action"
-
-    # Stack menu
-    GoToLine = "Go to line"
-    SetWorkingDirectory = "set_working_directory_action"
-
-    # Edit operations
-    NewCell = "create_new_cell"
-    ToggleComment = "Toggle comment"
-    Blockcomment = "Blockcomment"
-    Unblockcomment = "Unblockcomment"
-
-    Indent = "indent_action"
-    Unindent = "unindent_action"
-    TransformToUppercase = "transform to uppercase"
-    TransformToLowercase = "transform to lowercase"
-
-    Undo = "Undo"
-    Redo = "Redo"
-    Copy = "Copy"
-    Cut = "Cut"
-    Paste = "Paste"
-    SelectAll = "Select All"
-
-
 class EditorWidgetMenus:
 
+    ExportMenu = "Export Menu"
     TodoList = "todo_list_menu"
     WarningErrorList = "warning_error_list_menu"
     EOL = "eol_menu"
-    RecentFiles = "recent_files_menu"
 
 
 class EditorMainWidget(PluginMainWidget):
@@ -160,6 +91,7 @@ class EditorMainWidget(PluginMainWidget):
     """
     TEMPFILE_PATH = get_conf_path('temp.py')
     TEMPLATE_PATH = get_conf_path('template.py')
+    HELP_URL = "https://docs.spyder-ide.org/current/panes/editor"
 
     sig_dir_opened = Signal(str)
     """
@@ -271,6 +203,41 @@ class EditorMainWidget(PluginMainWidget):
     This signal will request to change the focus to the plugin.
     """
 
+    sig_new_recent_file = Signal(str)
+    """
+    This signal is emitted when a file is opened or got a new name.
+
+    Parameters
+    ----------
+    filename: str
+        The name of the opened file. If the file is renamed, then this should
+        be the new name.
+    """
+
+    sig_file_action_enabled = Signal(str, bool)
+    """
+    This signal is emitted to enable or disable a file action.
+
+    Parameters
+    ----------
+    action_name: str
+        Name of the file action to be enabled or disabled.
+    enabled: bool
+        True if the action should be enabled, False if it should disabled.
+    """
+
+    sig_edit_action_enabled = Signal(str, bool)
+    """
+    This signal is emitted to enable or disable an edit action.
+
+    Parameters
+    ----------
+    action_name: str
+        Name of the edit action to be enabled or disabled.
+    enabled: bool
+        True if the action should be enabled, False if it should disabled.
+    """
+
     def __init__(self, name, plugin, parent, ignore_last_opened_files=False):
         super().__init__(name, plugin, parent)
 
@@ -321,19 +288,21 @@ class EditorMainWidget(PluginMainWidget):
         # Configuration dialog size
         self.dialog_size = None
 
-        self.vcs_status = VCSStatus(self)
-        self.cursorpos_status = CursorPositionStatus(self)
-        self.encoding_status = EncodingStatus(self)
-        self.eol_status = EOLStatus(self)
-        self.readwrite_status = ReadWriteStatus(self)
+        # These attrs are set by the plugin if the StatusBar plugin is
+        # available
+        self.readwrite_status: ReadWriteStatus | None = None
+        self.eol_status: EOLStatus | None = None
+        self.encoding_status: EncodingStatus | None = None
+        self.cursorpos_status: CursorPositionStatus| None = None
+        self.vcs_status: VCSStatus | None = None
 
         self.last_edit_cursor_pos = None
         self.cursor_undo_history = []
         self.cursor_redo_history = []
         self.__ignore_cursor_history = True
 
-        # Completions setup
-        self.completion_capabilities = {}
+        # Language services setup
+        self.language_services = None
 
         # Find widget
         self.find_widget = FindReplace(self, enable_replace=True)
@@ -342,7 +311,6 @@ class EditorMainWidget(PluginMainWidget):
         # Start autosave component
         # (needs to be done before EditorSplitter)
         self.autosave = AutosaveForPlugin(self)
-        self.autosave.try_recover_from_autosave()
 
         # Multiply by 1000 to convert seconds to milliseconds
         self.autosave.interval = self.get_conf('autosave_interval') * 1000
@@ -369,77 +337,11 @@ class EditorMainWidget(PluginMainWidget):
         return self.get_current_editor()
 
     def setup(self):
-        # ---- File operations ----
-        self.new_action = self.create_action(
-            EditorWidgetActions.NewFile,
-            text=_("&New file..."),
-            icon=self.create_icon('filenew'),
-            tip=_("New file"),
-            triggered=self.new,
-            context=Qt.WidgetShortcut,
-            register_shortcut=True
-        )
-        self.open_last_closed_action = self.create_action(
-            EditorWidgetActions.OpenLastClosed,
-            text=_("O&pen last closed"),
-            tip=_("Open last closed"),
-            triggered=self.open_last_closed,
-            register_shortcut=True
-        )
-        self.open_action = self.create_action(
-            EditorWidgetActions.OpenFile,
-            text=_("&Open..."),
-            icon=self.create_icon('fileopen'),
-            tip=_("Open file"),
-            triggered=self.load,
-            context=Qt.WidgetShortcut,
-            register_shortcut=True
-        )
-        self.revert_action = self.create_action(
-            EditorWidgetActions.RevertFileFromDisk,
-            text=_("&Revert"),
-            icon=self.create_icon('revert'),
-            tip=_("Revert file from disk"),
-            triggered=self.revert
-        )
-        self.save_action = self.create_action(
-            EditorWidgetActions.SaveFile,
-            text=_("&Save"),
-            icon=self.create_icon('filesave'),
-            tip=_("Save file"),
-            triggered=self.save,
-            context=Qt.WidgetShortcut,
-            register_shortcut=True
-        )
-        self.save_all_action = self.create_action(
-            EditorWidgetActions.SaveAll,
-            text=_("Sav&e all"),
-            icon=self.create_icon('save_all'),
-            tip=_("Save all files"),
-            triggered=self.save_all,
-            context=Qt.WidgetShortcut,
-            register_shortcut=True
-        )
-        self.save_as_action = self.create_action(
-            EditorWidgetActions.SaveAs,
-            text=_("Save &as..."),
-            icon=self.create_icon('filesaveas'),
-            tip=_("Save current file as..."),
-            triggered=self.save_as,
-            context=Qt.WidgetShortcut,
-            register_shortcut=True
-        )
-        self.save_copy_as_action = self.create_action(
-            EditorWidgetActions.SaveCopyAs,
-            text=_("Save copy as..."),
-            icon=self.create_icon('filesaveas'),
-            tip=_("Save copy of current file as..."),
-            triggered=self.save_copy_as
-        )
+        # ---- File operations
         self.print_preview_action = self.create_action(
             EditorWidgetActions.PrintPreview,
-            text=_("Print preview..."),
-            tip=_("Print preview..."),
+            text=_("Print preview"),
+            tip=_("Show a print preview for the current file"),
             triggered=self.print_preview
         )
         self.print_action = self.create_action(
@@ -448,37 +350,6 @@ class EditorMainWidget(PluginMainWidget):
             icon=self.create_icon('print'),
             tip=_("Print current file..."),
             triggered=self.print_file
-        )
-        self.close_file_action = self.create_action(
-            EditorWidgetActions.CloseFile,
-            text=_("&Close"),
-            icon=self.create_icon('fileclose'),
-            tip=_("Close current file"),
-            triggered=self.close_file
-        )
-        self.close_all_action = self.create_action(
-            EditorWidgetActions.CloseAll,
-            text=_("C&lose all"),
-            icon=ima.icon('filecloseall'),
-            tip=_("Close all opened files"),
-            triggered=self.close_all_files,
-            context=Qt.WidgetShortcut,
-            register_shortcut=True
-        )
-        self.recent_file_menu = self.create_menu(
-            EditorWidgetMenus.RecentFiles,
-            title=_("Open &recent")
-        )
-        self.recent_file_menu.aboutToShow.connect(self.update_recent_file_menu)
-        self.max_recent_action = self.create_action(
-            EditorWidgetActions.MaxRecentFiles,
-            text=_("Maximum number of recent files..."),
-            triggered=self.change_max_recent_files
-        )
-        self.clear_recent_action = self.create_action(
-            EditorWidgetActions.ClearRecentFiles,
-            text=_("Clear this list"), tip=_("Clear recent files list"),
-            triggered=self.clear_recent_files
         )
         self.workdir_action = self.create_action(
             EditorWidgetActions.SetWorkingDirectory,
@@ -505,41 +376,34 @@ class EditorMainWidget(PluginMainWidget):
                 register_shortcut=True
             )
 
-        # ---- Find/Search operations ----
-        self.find_action = self.create_action(
-            EditorWidgetActions.FindText,
-            text=_("&Find text"),
-            icon=self.create_icon('find'),
-            tip=_("Find text"),
-            triggered=self.find,
-            context=Qt.WidgetShortcut,
-            shortcut_context="find_replace",
+        # Export menu
+        self.export_action = self.create_action(
+            EditorWidgetMenus.ExportMenu,
+            text=_("Export"),
+            tip=_("Export the current file with syntax highlighting"),
+            triggered=lambda: None
         )
-        self.find_next_action = self.create_action(
-            EditorWidgetActions.FindNext,
-            text=_("Find &next"),
-            icon=self.create_icon('findnext'),
-            triggered=self.find_next,
-            context=Qt.WidgetShortcut,
-            shortcut_context="find_replace",
+        self.export_menu = self.create_menu(EditorWidgetMenus.ExportMenu)
+        self.export_action.setMenu(self.export_menu)
+
+        self.export_html_action = self.create_action(
+            EditorWidgetActions.ExportHtml,
+            text=_("Export as HTML"),
+            icon=self.create_icon("CodeFileIcon"),
+            triggered=lambda: self.get_current_editorstack().export_html(),
+            register_shortcut=True
         )
-        self.find_previous_action = self.create_action(
-            EditorWidgetActions.FindPrevious,
-            text=_("Find &previous"),
-            icon=ima.icon('findprevious'),
-            triggered=self.find_previous,
-            context=Qt.WidgetShortcut,
-            shortcut_context="find_replace",
+        self.export_rtf_action = self.create_action(
+            EditorWidgetActions.ExportRtf,
+            text=_("Export as RTF"),
+            icon=self.create_icon("WordFileIcon"),
+            triggered=lambda: self.get_current_editorstack().export_rtf(),
+            register_shortcut=True
         )
-        self.replace_action = self.create_action(
-            EditorWidgetActions.ReplaceText,
-            text=_("&Replace text"),
-            icon=ima.icon('replace'),
-            tip=_("Replace text"),
-            triggered=self.replace,
-            context=Qt.WidgetShortcut,
-            shortcut_context="find_replace",
-        )
+        self.export_menu.addAction(self.export_html_action)
+        self.export_menu.addAction(self.export_rtf_action)
+
+        # ---- Find/Search operations
         self.gotoline_action = self.create_action(
             EditorWidgetActions.GoToLine,
             text=_("Go to line..."),
@@ -550,26 +414,23 @@ class EditorMainWidget(PluginMainWidget):
         )
 
         self.search_menu_actions = [
-            self.find_action,
-            self.find_next_action,
-            self.find_previous_action,
-            self.replace_action,
             self.gotoline_action
         ]
 
-        # ---- Source code operations ----
+        # ---- Source code operations
         # Checkable actions
         self.showblanks_action = self._create_checkable_action(
             EditorWidgetActions.ShowBlanks,
-            _("Show blank spaces"),
+            _("Show invisible characters"),
             'blank_spaces',
             method='set_blanks_enabled'
         )
-        self.scrollpastend_action = self._create_checkable_action(
-            EditorWidgetActions.ScrollPastEnd,
-            _("Scroll past the end"),
-            'scroll_past_end',
-            method='set_scrollpastend_enabled'
+        self.wraplines_action = self._create_checkable_action(
+            EditorWidgetActions.WrapLines,
+            _("Wrap lines"),
+            'wrap',
+            method='set_wrap_enabled',
+            register_shortcut=True
         )
         self.showindentguides_action = self._create_checkable_action(
             EditorWidgetActions.ShowIndentGuides,
@@ -585,14 +446,9 @@ class EditorMainWidget(PluginMainWidget):
         )
         self.show_classfunc_dropdown_action = self._create_checkable_action(
             EditorWidgetActions.ShowClassFuncDropdown,
-            _("Show selector for classes and functions"),
+            _("Show class/function selector"),
             'show_class_func_dropdown',
             method='set_classfunc_dropdown_visible'
-        )
-        self.show_codestyle_warnings_action = self._create_checkable_action(
-            EditorWidgetActions.ShowCodeStyleWarnings,
-            _("Show code style warnings"),
-            'pycodestyle',
         )
         self.show_docstring_warnings_action = self._create_checkable_action(
             EditorWidgetActions.ShowDoctringWarnings,
@@ -607,12 +463,11 @@ class EditorMainWidget(PluginMainWidget):
         )
         self.checkable_actions = {
             'blank_spaces': self.showblanks_action,
-            'scroll_past_end': self.scrollpastend_action,
+            'wrap': self.wraplines_action,
             'indent_guides': self.showindentguides_action,
             'code_folding': self.showcodefolding_action,
             'show_class_func_dropdown': self.show_classfunc_dropdown_action,
             # TODO: Should these actions be created from the completion plugin?
-            'pycodestyle': self.show_codestyle_warnings_action,
             'pydocstyle': self.show_docstring_warnings_action,
             'underline_errors': self.underline_errors
         }
@@ -698,20 +553,20 @@ class EditorMainWidget(PluginMainWidget):
             register_shortcut=True
         )
 
-        # Eol menu
+        # EOL menu
         self.win_eol_action = self.create_action(
             EditorWidgetActions.WinEOL,
-            text=_("CRLF (Windows)"),
+            text="CRLF (Windows)",
             toggled=lambda checked: self.toggle_eol_chars('nt', checked)
         )
         self.linux_eol_action = self.create_action(
             EditorWidgetActions.LinuxEOL,
-            text=_("LF (Unix)"),
+            text="LF (Linux/macOS)",
             toggled=lambda checked: self.toggle_eol_chars('posix', checked)
         )
         self.mac_eol_action = self.create_action(
             EditorWidgetActions.MacEOL,
-            text=_("CR (macOS)"),
+            text=_("CR (legacy Mac)"),
             toggled=lambda checked: self.toggle_eol_chars('mac', checked)
         )
 
@@ -722,8 +577,8 @@ class EditorMainWidget(PluginMainWidget):
         )
 
         for eol_action in [
-            self.win_eol_action,
             self.linux_eol_action,
+            self.win_eol_action,
             self.mac_eol_action,
         ]:
             eol_action_group.addAction(eol_action)
@@ -737,14 +592,16 @@ class EditorMainWidget(PluginMainWidget):
         )
         self.fixindentation_action = self.create_action(
             EditorWidgetActions.FixIndentation,
-            text=_("Fix indentation"),
-            tip=_("Replace tab characters by space characters"),
+            text=_("Convert tabs to spaces"),
+            tip=_("Replace tabs with the configured number of spaces"),
             triggered=self.fix_indentation
         )
+
+        # Autofix actions
         formatter = self.get_conf(
-            ('provider_configuration', 'lsp', 'values', 'formatting'),
+            ('providers', 'pylsp', 'values', 'formatting'),
             default='',
-            section='completions'
+            section='language_services'
         )
         self.formatting_action = self.create_action(
             EditorWidgetActions.FormatCode,
@@ -757,7 +614,7 @@ class EditorMainWidget(PluginMainWidget):
         )
         self.formatting_action.setEnabled(False)
 
-        # ---- Edit operations ----
+        # ---- Edit operations
         self.create_new_cell = self.create_action(
             EditorWidgetActions.NewCell,
             text=_("Create new cell"),
@@ -769,9 +626,9 @@ class EditorMainWidget(PluginMainWidget):
         )
         self.toggle_comment_action = self.create_action(
             EditorWidgetActions.ToggleComment,
-            text=_("Comment")+"/"+_("Uncomment"),
+            text=_("Comment") + "/" + _("uncomment"),
             icon=self.create_icon('comment'),
-            tip=_("Comment current line or selection"),
+            tip=_("Toggle commenting the current line or selection"),
             triggered=self.toggle_comment,
             context=Qt.WidgetShortcut,
             register_shortcut=True
@@ -790,6 +647,29 @@ class EditorMainWidget(PluginMainWidget):
             tip=_("Remove comment block around current line or selection"),
             triggered=self.unblockcomment,
             context=Qt.WidgetShortcut,
+            register_shortcut=True
+        )
+
+        # ---- Folding actions
+        self.collapse_all_action = self.create_action(
+            EditorWidgetActions.CollapseAll,
+            text=_('Collapse all folding regions'),
+            context=Qt.WidgetShortcut,
+            triggered=self.collapse_all,
+            register_shortcut=True
+        )
+        self.expand_all_action = self.create_action(
+            EditorWidgetActions.ExpandAll,
+            text=_('Expand all folding regions'),
+            context=Qt.WidgetShortcut,
+            triggered=self.expand_all,
+            register_shortcut=True
+        )
+        self.collapse_expand_action = self.create_action(
+            EditorWidgetActions.CollapseExpand,
+            text=_('Collapse/expand current folding region'),
+            context=Qt.WidgetShortcut,
+            triggered=self.collapse_expand_current_region,
             register_shortcut=True
         )
 
@@ -819,18 +699,18 @@ class EditorMainWidget(PluginMainWidget):
         # ---------------------------------------------------------------------
         self.text_uppercase_action = self.create_action(
             EditorWidgetActions.TransformToUppercase,
-            text=_("Toggle Uppercase"),
+            text=_("Toggle UPPERCASE"),
             icon=self.create_icon('toggle_uppercase'),
-            tip=_("Change to uppercase current line or selection"),
+            tip=_("Change current line or selection to UPPERCASE text"),
             triggered=self.text_uppercase,
             context=Qt.WidgetShortcut,
             register_shortcut=True
         )
         self.text_lowercase_action = self.create_action(
             EditorWidgetActions.TransformToLowercase,
-            text=_("Toggle Lowercase"),
+            text=_("Toggle lowercase"),
             icon=self.create_icon('toggle_lowercase'),
-            tip=_("Change to lowercase current line or selection"),
+            tip=_("Change current line or selection to lowercase text"),
             triggered=self.text_lowercase,
             context=Qt.WidgetShortcut,
             register_shortcut=True
@@ -846,38 +726,67 @@ class EditorMainWidget(PluginMainWidget):
             self.text_lowercase_action
         ]
 
-        self.undo_action = self._create_edit_action(
-            EditorWidgetActions.Undo,
-            _('Undo'),
-            self.create_icon('undo')
+        # ---- CodeEditor context menu
+        self.create_action(
+            CodeEditorActions.ClearAllOutput,
+            text=_('Clear all ouput'),
+            icon=self.create_icon('ipython_console'),
+            triggered=self._current_editor_clear_all_output,
         )
-        self.redo_action = self._create_edit_action(
-            EditorWidgetActions.Redo,
-            _('Redo'),
-            self.create_icon('redo')
+        self.create_action(
+            CodeEditorActions.ConvertToPython,
+            text=_('Convert to Python file'),
+            icon=self.create_icon('python'),
+            triggered=self._current_editor_convert_notebook,
         )
-        self.copy_action = self._create_edit_action(
-            EditorWidgetActions.Copy,
-            _('Copy'),
-            self.create_icon('editcopy')
+        self.create_action(
+            CodeEditorActions.GoToDefinition,
+            text=_('Go to definition'),
+            register_shortcut=True,
+            triggered=self._current_editor_go_to_definition,
         )
-        self.cut_action = self._create_edit_action(
-            EditorWidgetActions.Cut,
-            _('Cut'),
-            self.create_icon('editcut')
-        )
-        self.paste_action = self._create_edit_action(
-            EditorWidgetActions.Paste,
-            _('Paste'),
-            self.create_icon('editpaste')
-        )
-        self.selectall_action = self._create_edit_action(
-            EditorWidgetActions.SelectAll,
-            _("Select All"),
-            self.create_icon('selectall')
+        self.create_action(
+            CodeEditorActions.InspectCurrentObject,
+            text=_('Inspect current object'),
+            icon=self.create_icon('MessageBoxInformation'),
+            register_shortcut=True,
+            triggered=self._current_editor_inspect_current_object,
         )
 
-        # ---- Dockwidget and file dependent actions lists ----
+        self.create_action(
+            CodeEditorActions.ZoomIn,
+            text=_('Zoom in'),
+            icon=self.create_icon('zoom_in'),
+            register_shortcut=True,
+            triggered=self._current_editor_zoom_in,
+        )
+        self.create_action(
+            CodeEditorActions.ZoomOut,
+            text=_('Zoom out'),
+            icon=self.create_icon('zoom_out'),
+            register_shortcut=True,
+            triggered=self._current_editor_zoom_out,
+        )
+        self.create_action(
+            CodeEditorActions.ZoomReset,
+            text=_('Zoom reset'),
+            register_shortcut=True,
+            triggered=self._current_editor_zoom_reset,
+        )
+
+        self.create_action(
+            CodeEditorActions.Docstring,
+            text=_('Generate docstring'),
+            register_shortcut=True,
+            # This metadata is used to decide how to write a docstring
+            # according to the context
+            data=DocstringContext(at_cursor_position=False),
+            triggered=self._current_editor_write_docstring,
+        )
+
+        self._setup_codeeditor_context_menu()
+
+        # ---- Dockwidget and file dependent actions lists
         self.pythonfile_dependent_actions = [
             self.blockcomment_action,
             self.unblockcomment_action,
@@ -885,25 +794,18 @@ class EditorMainWidget(PluginMainWidget):
         self.file_dependent_actions = (
             self.pythonfile_dependent_actions +
             [
-                self.save_action,
-                self.save_as_action,
-                self.save_copy_as_action,
                 self.print_preview_action,
                 self.print_action,
-                self.save_all_action,
                 self.gotoline_action,
                 self.workdir_action,
-                self.close_file_action,
-                self.close_all_action,
                 self.toggle_comment_action,
-                self.revert_action,
                 self.indent_action,
                 self.unindent_action
             ]
         )
         self.stack_menu_actions = [self.gotoline_action, self.workdir_action]
 
-        # ---- Finish child widgets and actions setup ----
+        # ---- Finish child widgets and actions setup
         layout = QVBoxLayout()
 
         # Tabbed editor widget + Find/Replace widget
@@ -939,16 +841,11 @@ class EditorMainWidget(PluginMainWidget):
                 QByteArray().fromHex(str(state).encode('utf-8'))
             )
 
-        self.recent_files = self.get_conf('recent_files', [])
         self.untitled_num = 0
 
         # Parameters of last file execution:
         self.__last_ic_exec = None  # internal console
         self.__last_ec_exec = None  # external console
-
-        # File types and filters used by the Open dialog
-        self.edit_filetypes = None
-        self.edit_filters = None
 
         self.__ignore_cursor_history = False
         current_editor = self.get_current_editor()
@@ -1015,7 +912,6 @@ class EditorMainWidget(PluginMainWidget):
         )
         for window in self.editorwindows:
             window.close()
-        self.set_conf('recent_files', self.recent_files)
         self.autosave.stop_autosave_timer()
 
     # ---- Private API
@@ -1134,43 +1030,47 @@ class EditorMainWidget(PluginMainWidget):
         if not able_to_run_file:
             self.pending_run_files |= {(filename, filename_ext)}
 
-        status, fallback_only = self._plugin._register_file_completions(
-            language.lower(), filename, codeeditor
-        )
+        plugin = self.language_services
+        codeeditor.language_services = plugin
+        spyder_language = Language.find(name=language)
+        if plugin is None or spyder_language is None:
+            logger.debug('Setting {0} completions off'.format(filename))
+            codeeditor.completions_available = False
+            return
 
-        if status:
-            if language.lower() in self.completion_capabilities:
-                # When this condition is True, it means there's a server
-                # that can provide completion services for this file.
-                codeeditor.register_completion_capabilities(
-                    self.completion_capabilities[language.lower()])
-                codeeditor.start_completion_services()
-            elif fallback_only:
-                # This is required to use fallback completions for files
-                # without a language server.
-                codeeditor.start_completion_services()
-        else:
-            if codeeditor.language == language.lower():
-                logger.debug('Setting {0} completions off'.format(filename))
-                codeeditor.completions_available = False
+        # Providers that already serve the language answer right away. The
+        # others report through sig_capabilities_changed once started.
+        plugin.start_language(spyder_language)
+        if plugin.is_language_supported(spyder_language):
+            codeeditor.register_completion_capabilities(
+                plugin.capabilities(spyder_language)
+            )
+            codeeditor.start_completion_services()
 
-    @Slot(dict, str)
-    def register_completion_capabilities(self, capabilities, language):
+    def set_language_services(self, plugin):
+        """Set the LanguageServices plugin answering editor requests."""
+        self.language_services = plugin
+        for editorstack in self.editorstacks:
+            editorstack.set_language_services(plugin)
+
+    @Slot(object, object)
+    def register_completion_capabilities(self, language, capabilities):
         """
-        Register completion server capabilities in all editorstacks.
+        Register language server capabilities in all editorstacks.
 
         Parameters
         ----------
-        capabilities: dict
-            Capabilities supported by a language server.
-        language: str
-            Programming language for the language server (it has to be
-            in small caps).
+        language: spyder.plugins.languageservices.api.languages.Language
+        capabilities: lsp.ServerCapabilities | None
+            Merged capabilities of the providers serving ``language``;
+            ``None`` when no provider serves it any more.
         """
         logger.debug(
-            'Completion server capabilities for {!s} are: {!r}'.format(
+            'Language services capabilities for {!s} are: {!r}'.format(
                 language, capabilities)
         )
+        if capabilities is None:
+            return
 
         # This is required to start workspace before completion
         # services when Spyder starts with an open project.
@@ -1178,10 +1078,9 @@ class EditorMainWidget(PluginMainWidget):
         # TODO: main_widget calling logic for the projects plugin
         self._plugin._start_project_workspace_services()
 
-        self.completion_capabilities[language] = dict(capabilities)
         for editorstack in self.editorstacks:
             editorstack.register_completion_capabilities(
-                capabilities, language)
+                language, capabilities)
 
         self.start_completion_services(language)
 
@@ -1190,103 +1089,89 @@ class EditorMainWidget(PluginMainWidget):
         for editorstack in self.editorstacks:
             editorstack.start_completion_services(language)
 
+    @Slot(object)
     def stop_completion_services(self, language):
         """Notify all editorstacks about LSP server unavailability."""
         for editorstack in self.editorstacks:
             editorstack.stop_completion_services(language)
 
-    def send_completion_request(self, language, request, params):
-        logger.debug("Perform request {0} for: {1}".format(
-            request, params['file']))
-        # TODO: main_widget calling logic from the completions plugin
-        self._plugin._send_completions_request(
-            language, request, params
-        )
+    @Slot(object)
+    def on_diagnostics(self, params):
+        """Forward merged diagnostics to the editors showing the document.
+
+        Parameters
+        ----------
+        params: lsp.PublishDiagnosticsParams
+        """
+        filename = uri_as_path(params.uri)
+        for editorstack in self.editorstacks:
+            index = editorstack.has_filename(filename)
+            if index is None:
+                continue
+
+            editor = editorstack.tabs.widget(index)
+            editor.handle_response(
+                lsp.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS, params.diagnostics
+            )
 
     def refresh(self):
         """Refresh editor widgets"""
         editorstack = self.get_current_editorstack()
         editorstack.refresh()
-        self.refresh_save_all_action()
+        self.refresh_save_actions()
 
     # ---- Update menus
     # -------------------------------------------------------------------------
-    def _base_edit_actions_callback(self):
-        """Callback for base edit actions of text based widgets."""
-        widget = QApplication.focusWidget()
-        action = self.sender()
-        callback = from_qvariant(action.data(), to_text_string)
-
-        if isinstance(widget, BaseEditMixin) and hasattr(widget, callback):
-            getattr(widget, callback)()
-        else:
-            return
-
-    def update_edit_menu(self):
+    def update_edit_actions(self):
         """
-        Enable edition related actions only when the Editor has focus.
-
-        Also enable actions in case the focused widget has editable properties.
+        Set enable state for edition related actions when the Editor has focus.
         """
-        # Disabling all actions to begin with
-        for child in [
-                self.undo_action, self.redo_action, self.copy_action,
-                self.cut_action, self.paste_action, self.selectall_action
-                ] + self.edit_menu_actions:
-            child.setEnabled(False)
+        undo_action_enabled = False
+        redo_action_enabled = False
+        cut_action_enabled = False
+        copy_action_enabled = False
+        paste_action_enabled = False
 
-        possible_text_widget = QApplication.focusWidget()
         editor = self.get_current_editor()
-        readwrite_editor = possible_text_widget == editor
+        not_readonly = False
+        has_selection = False
 
         # We need the first validation to avoid a bug at startup. That probably
         # happens when the menu is tried to be rendered automatically in some
         # Linux distros.
         # Fixes spyder-ide/spyder#22432
-        if editor is not None and readwrite_editor and not editor.isReadOnly():
-            # Case where the current editor has the focus
-            if not self.is_file_opened():
-                return
-
-            # Undo, redo
-            self.undo_action.setEnabled(editor.document().isUndoAvailable())
-            self.redo_action.setEnabled(editor.document().isRedoAvailable())
-
-            # Editor only actions
-            for action in self.edit_menu_actions:
-                action.setEnabled(True)
-            not_readonly = not editor.isReadOnly()
+        # The second validation covers the case where the current editor has
+        # focus.
+        if editor is not None and self.is_file_opened():
             has_selection = editor.has_selected_text()
-        elif (isinstance(possible_text_widget, BaseEditMixin) and
-              hasattr(possible_text_widget, "isReadOnly")):
-            # Case when a text based widget has the focus.
-            not_readonly = not possible_text_widget.isReadOnly()
-            has_selection = possible_text_widget.has_selected_text()
-        else:
-            # Case when no text based widget has the focus.
-            return
+
+            if not editor.isReadOnly():
+                not_readonly = not editor.isReadOnly()
+
+                # Undo, redo
+                undo_action_enabled = editor.undo_stack.can_undo()
+                redo_action_enabled = editor.undo_stack.can_redo()
 
         # Copy, cut, paste, select all
-        self.copy_action.setEnabled(has_selection)
-        self.cut_action.setEnabled(has_selection and not_readonly)
-        self.paste_action.setEnabled(not_readonly)
-        self.selectall_action.setEnabled(True)
+        copy_action_enabled = has_selection
+        cut_action_enabled = has_selection and not_readonly
+        paste_action_enabled = not_readonly
 
-    def update_search_menu(self):
-        """
-        Enable search related actions only when the Editor has focus.
-        """
-        editor = self.get_current_editor()
-        if editor:
-            editor_focus = (
-                self.find_widget.search_text.lineEdit().hasFocus() or
-                editor.hasFocus()
-            )
-            for search_menu_action in self.search_menu_actions:
-                action_enabled = editor_focus
-                if search_menu_action == self.replace_action:
-                    action_enabled = editor_focus and not editor.isReadOnly()
-                search_menu_action.setEnabled(action_enabled)
+        self.sig_edit_action_enabled.emit(
+            ApplicationActions.Undo, undo_action_enabled
+        )
+        self.sig_edit_action_enabled.emit(
+            ApplicationActions.Redo, redo_action_enabled
+        )
+        self.sig_edit_action_enabled.emit(
+            ApplicationActions.Cut, cut_action_enabled
+        )
+        self.sig_edit_action_enabled.emit(
+            ApplicationActions.Copy, copy_action_enabled
+        )
+        self.sig_edit_action_enabled.emit(
+            ApplicationActions.Paste, paste_action_enabled
+        )
 
     def update_font(self, font):
         """Update font from Preferences"""
@@ -1299,40 +1184,14 @@ class EditorMainWidget(PluginMainWidget):
                 comp_widget = finfo.editor.completion_widget
                 comp_widget.setup_appearance(completion_size, font)
 
-    def _create_edit_action(self, name, tr_text, icon):
-        """
-        Helper method to create edit actions.
-
-        Parameters
-        ----------
-        name : str
-            Text that will be used to identifiy the method associated with the
-            action and set as action id.
-        tr_text : str
-            Text that the action will show. Usually it will be some
-            translated text.
-        icon : QIcon
-            Icon that the action will have.
-
-        Returns
-        -------
-        action : SpyderAction
-            The created action.
-        """
-        nameseq = name.split(' ')
-        method_name = nameseq[0].lower() + "".join(nameseq[1:])
-        action = self.create_action(
-            name,
-            text=tr_text,
-            icon=icon,
-            triggered=self._base_edit_actions_callback,
-            data=method_name,
-            context=Qt.WidgetShortcut,
-            register_shortcut=True
-        )
-        return action
-
-    def _create_checkable_action(self, name, text, conf_name, method=''):
+    def _create_checkable_action(
+        self,
+        name,
+        text,
+        conf_name,
+        method='',
+        register_shortcut=False
+    ):
         """
         Helper function to create a checkable action.
 
@@ -1347,21 +1206,37 @@ class EditorMainWidget(PluginMainWidget):
         method: str, optional
             Name of EditorStack class that will be used to update the changes
             in each editorstack.
+        register_shortcut: bool, optional
+            Whether to register a configurable shortcut for the action. Its
+            default value is taken from the `shortcuts` section of the
+            configuration. Default is False.
+
+        Notes
+        -----
+        The shortcut is only displayed in menus by the action. For it to work
+        when the editor has focus, it also needs to be registered in
+        `EditorStack.register_shortcuts`.
         """
         def toggle(checked):
             self.switch_to_plugin()
             self._toggle_checkable_action(checked, method, conf_name)
 
-        action = self.create_action(name, text=text, toggled=toggle)
+        action = self.create_action(
+            name,
+            text=text,
+            toggled=toggle,
+            context=Qt.WidgetShortcut,
+            register_shortcut=register_shortcut
+        )
         action.blockSignals(True)
 
-        if conf_name not in ['pycodestyle', 'pydocstyle']:
+        if conf_name not in ['pydocstyle']:
             action.setChecked(self.get_conf(conf_name))
         else:
             opt = self.get_conf(
-                ('provider_configuration', 'lsp', 'values', conf_name),
+                ('providers', 'pylsp', 'values', conf_name),
                 default=False,
-                section='completions'
+                section='language_services'
             )
             action.setChecked(opt)
 
@@ -1393,11 +1268,11 @@ class EditorMainWidget(PluginMainWidget):
                         logger.error(e, exc_info=True)
             self.set_conf(conf_name, checked)
         else:
-            if conf_name in ('pycodestyle', 'pydocstyle'):
+            if conf_name in ('pydocstyle'):
                 self.set_conf(
-                    ('provider_configuration', 'lsp', 'values', conf_name),
+                    ('providers', 'pylsp', 'values', conf_name),
                     checked,
-                    section='completions'
+                    section='language_services'
                 )
             self.sig_after_configuration_update_requested.emit([])
 
@@ -1463,38 +1338,60 @@ class EditorMainWidget(PluginMainWidget):
 
     # ---- Handling editorstacks
     # -------------------------------------------------------------------------
+    def register_status_widgets(self, editorstack: EditorStack | None = None):
+        if editorstack is None:
+            editorstack = self.get_current_editorstack()
+
+        if self.readwrite_status is not None:
+            editorstack.reset_statusbar.connect(self.readwrite_status.hide)
+            editorstack.readonly_changed.connect(
+                self.readwrite_status.update_readonly
+            )
+
+        if self.encoding_status is not None:
+            editorstack.reset_statusbar.connect(self.encoding_status.hide)
+            editorstack.encoding_changed.connect(
+                self.encoding_status.update_encoding
+            )
+
+        if self.cursorpos_status is not None:
+            editorstack.reset_statusbar.connect(self.cursorpos_status.hide)
+            editorstack.sig_editor_cursor_position_changed.connect(
+                self.cursorpos_status.update_cursor_position
+            )
+
+        if self.eol_status is not None:
+            editorstack.sig_refresh_eol_chars.connect(
+                self.eol_status.update_eol
+            )
+
+        if self.vcs_status is not None:
+            editorstack.current_file_changed.connect(
+                self.vcs_status.update_vcs
+            )
+            editorstack.file_saved.connect(self.vcs_status.update_vcs_state)
+
     def register_editorstack(self, editorstack):
         logger.debug("Registering new EditorStack")
         self.editorstacks.append(editorstack)
+        editorstack.set_language_services(self.language_services)
 
         if self.isAncestorOf(editorstack):
             # editorstack is a child of the Editor plugin
             self.set_last_focused_editorstack(self, editorstack)
             editorstack.set_closable(len(self.editorstacks) > 1)
+
             if self.outlineexplorer is not None:
                 editorstack.set_outlineexplorer(self.outlineexplorer)
+
             editorstack.set_find_widget(self.find_widget)
-            editorstack.reset_statusbar.connect(self.readwrite_status.hide)
-            editorstack.reset_statusbar.connect(self.encoding_status.hide)
-            editorstack.reset_statusbar.connect(self.cursorpos_status.hide)
-            editorstack.readonly_changed.connect(
-                                        self.readwrite_status.update_readonly)
-            editorstack.encoding_changed.connect(
-                                         self.encoding_status.update_encoding)
             editorstack.sig_editor_cursor_position_changed.connect(
-                                 self.cursorpos_status.update_cursor_position)
-            editorstack.sig_editor_cursor_position_changed.connect(
-                self.current_editor_cursor_changed)
-            editorstack.sig_refresh_eol_chars.connect(
-                self.eol_status.update_eol)
-            editorstack.current_file_changed.connect(
-                self.vcs_status.update_vcs)
-            editorstack.file_saved.connect(
-                self.vcs_status.update_vcs_state)
+                self.current_editor_cursor_changed
+            )
+
+            self.register_status_widgets(editorstack)
 
         editorstack.update_switcher_actions(self.switcher_manager is not None)
-        editorstack.set_io_actions(self.new_action, self.open_action,
-                                   self.save_action, self.revert_action)
         editorstack.set_tempfile_path(self.TEMPFILE_PATH)
 
         # *********************************************************************
@@ -1535,6 +1432,7 @@ class EditorMainWidget(PluginMainWidget):
             ('set_occurrence_highlighting_timeout', 'occurrence_highlighting/timeout'),  # noqa
             ('set_checkeolchars_enabled',           'check_eol_chars'),
             ('set_tabbar_visible',                  'show_tab_bar'),
+            ('set_toptoolbar_visible',              'show_filename_toolbar'),
             ('set_classfunc_dropdown_visible',      'show_class_func_dropdown'),  # noqa
             ('set_always_remove_trailing_spaces',   'always_remove_trailing_spaces'),  # noqa
             ('set_remove_trailing_newlines',        'always_remove_trailing_newlines'),  # noqa
@@ -1552,22 +1450,22 @@ class EditorMainWidget(PluginMainWidget):
         )
 
         hover_hints = self.get_conf(
-            ('provider_configuration', 'lsp', 'values', 'enable_hover_hints'),
+            ('providers', 'pylsp', 'values', 'enable_hover_hints'),
             default=True,
-            section='completions'
+            section='language_services'
         )
 
         format_on_save = self.get_conf(
-            ('provider_configuration', 'lsp', 'values', 'format_on_save'),
+            ('providers', 'pylsp', 'values', 'format_on_save'),
             default=False,
-            section='completions'
+            section='language_services'
         )
 
         edge_line_columns = self.get_conf(
-            ('provider_configuration', 'lsp', 'values',
-             'pycodestyle/max_line_length'),
+            ('providers', 'pylsp', 'values',
+             'flake8/max_line_length'),
             default=79,
-            section='completions'
+            section='language_services'
         )
 
         editorstack.set_hover_hints_enabled(hover_hints)
@@ -1603,8 +1501,6 @@ class EditorMainWidget(PluginMainWidget):
         editorstack.sig_go_to_definition.connect(
             lambda fname, line, col: self.load(
                 fname, line, start_column=col))
-        editorstack.sig_perform_completion_request.connect(
-            self.send_completion_request)
         editorstack.todo_results_changed.connect(self.todo_results_changed)
         editorstack.sig_update_code_analysis_actions.connect(
             self.update_code_analysis_actions)
@@ -1612,17 +1508,15 @@ class EditorMainWidget(PluginMainWidget):
             self.update_todo_actions)
         editorstack.refresh_file_dependent_actions.connect(
             self.refresh_file_dependent_actions)
-        editorstack.refresh_save_all_action.connect(
-            self.refresh_save_all_action
+        editorstack.refresh_save_actions.connect(
+            self.refresh_save_actions
         )
         editorstack.sig_refresh_eol_chars.connect(self.refresh_eol_chars)
-        editorstack.sig_refresh_formatting.connect(self.refresh_formatting)
         editorstack.text_changed_at.connect(self.text_changed_at)
         editorstack.current_file_changed.connect(self.current_file_changed)
         editorstack.plugin_load.connect(self.load)
         editorstack.plugin_load[()].connect(self.load)
         editorstack.edit_goto.connect(self.load)
-        editorstack.sig_save_as.connect(self.save_as)
         editorstack.sig_prev_edit_pos.connect(self.go_to_last_edit_location)
         editorstack.sig_prev_cursor.connect(
             self.go_to_previous_cursor_position
@@ -1637,10 +1531,7 @@ class EditorMainWidget(PluginMainWidget):
         editorstack.sig_codeeditor_created.connect(self.sig_codeeditor_created)
         editorstack.sig_codeeditor_changed.connect(self.sig_codeeditor_changed)
         editorstack.sig_codeeditor_deleted.connect(self.sig_codeeditor_deleted)
-        editorstack.sig_trigger_run_action.connect(self.trigger_run_action)
-        editorstack.sig_trigger_debugger_action.connect(
-            self.trigger_debugger_action
-        )
+        editorstack.sig_trigger_action.connect(self.trigger_action)
 
         # Register editorstack's autosave component with plugin's autosave
         # component
@@ -1692,11 +1583,8 @@ class EditorMainWidget(PluginMainWidget):
 
     # ---- Handling editor windows
     # -------------------------------------------------------------------------
-    def setup_other_windows(self, main, outline_plugin):
+    def setup_other_windows(self):
         """Setup toolbars and menus for 'New window' instances"""
-        # Outline setup
-        self.outline_plugin = outline_plugin
-
         # Create pending new windows:
         for layout_settings in self.editorwindows_to_be_created:
             win = self.create_new_window()
@@ -1801,15 +1689,30 @@ class EditorMainWidget(PluginMainWidget):
             for action in self.file_dependent_actions:
                 action.setEnabled(enable)
 
-    def refresh_save_all_action(self):
-        """Enable 'Save All' if there are files to be saved"""
+    def refresh_save_actions(self):
+        """
+        Enable or disable 'Save' and 'Save All' actions.
+
+        The 'Save' action is enabled if the current document is either modified
+        or newly created. The 'Save all' action is enabled if any document is
+        either modified or newly created.
+        """
         editorstack = self.get_current_editorstack()
-        if editorstack:
-            state = any(
-                finfo.editor.document().isModified() or finfo.newly_created
-                for finfo in editorstack.data
-            )
-            self.save_all_action.setEnabled(state)
+        if not editorstack:
+            return
+
+        finfo = editorstack.get_current_finfo()
+        if finfo:
+            state = finfo.editor.document().isModified() or finfo.newly_created
+        else:
+            state = False
+        self.sig_file_action_enabled.emit(ApplicationActions.SaveFile, state)
+
+        state = any(
+            finfo.editor.document().isModified() or finfo.newly_created
+            for finfo in editorstack.data
+        )
+        self.sig_file_action_enabled.emit(ApplicationActions.SaveAll, state)
 
     def update_warning_menu(self):
         """Update warning list menu"""
@@ -1861,7 +1764,7 @@ class EditorMainWidget(PluginMainWidget):
         self.update_todo_actions()
 
     def refresh_eol_chars(self, os_name):
-        os_name = to_text_string(os_name)
+        os_name = str(os_name)
         self.__set_eol_chars = False
         if os_name == 'nt':
             self.win_eol_action.setChecked(True)
@@ -1871,19 +1774,14 @@ class EditorMainWidget(PluginMainWidget):
             self.mac_eol_action.setChecked(True)
         self.__set_eol_chars = True
 
-    def refresh_formatting(self, status):
-        self.formatting_action.setEnabled(status)
-
-    def refresh_formatter_name(self):
-        formatter = self.get_conf(
-            ('provider_configuration', 'lsp', 'values', 'formatting'),
-            default='',
-            section='completions'
-        )
-
+    @on_conf_change(
+        option=('providers', 'pylsp', 'values', 'formatting'),
+        section='language_services',
+    )
+    def refresh_formatter_name(self, value):
         self.formatting_action.setText(
-            _('Format file or selection with {0}').format(
-                formatter.capitalize()))
+            _("Format file or selection with {0}").format(value.capitalize())
+        )
 
     # ---- Slots
     def opened_files_list_changed(self):
@@ -1930,8 +1828,8 @@ class EditorMainWidget(PluginMainWidget):
     # -------------------------------------------------------------------------
     def save_bookmarks(self, filename, bookmarks):
         """Receive bookmark changes and save them."""
-        filename = to_text_string(filename)
-        bookmarks = to_text_string(bookmarks)
+        filename = str(filename)
+        bookmarks = str(bookmarks)
         filename = osp.normpath(osp.abspath(filename))
         bookmarks = eval(bookmarks)
         old_slots = self.get_conf('bookmarks', default={})
@@ -1952,8 +1850,7 @@ class EditorMainWidget(PluginMainWidget):
             text = os.linesep.join([encoding.to_unicode(qstr)
                                     for qstr in default])
             try:
-                encoding.write(to_text_string(text), self.TEMPFILE_PATH,
-                               'utf-8')
+                encoding.write(str(text), self.TEMPFILE_PATH, 'utf-8')
             except EnvironmentError:
                 self.new()
                 return
@@ -1968,16 +1865,6 @@ class EditorMainWidget(PluginMainWidget):
             directory = osp.dirname(osp.abspath(fname))
             self.sig_dir_opened.emit(directory)
 
-    def __add_recent_file(self, fname):
-        """Add to recent file list"""
-        if fname is None:
-            return
-        if fname in self.recent_files:
-            self.recent_files.remove(fname)
-        self.recent_files.insert(0, fname)
-        if len(self.recent_files) > self.get_conf('max_recent_files'):
-            self.recent_files.pop(-1)
-
     def _clone_file_everywhere(self, finfo):
         """
         Clone file (*src_editor* widget) in all editorstacks.
@@ -1988,9 +1875,12 @@ class EditorMainWidget(PluginMainWidget):
         for editorstack in self.editorstacks[1:]:
             editorstack.clone_editor_from(finfo, set_current=False)
 
-    @Slot()
-    @Slot(str)
-    def new(self, fname=None, editorstack=None, text=None):
+    def new(
+        self,
+        fname: str | None = None,
+        editorstack: EditorStack = None,
+        text: str | None = None,
+    ):
         """
         Create a new file.
 
@@ -1998,40 +1888,11 @@ class EditorMainWidget(PluginMainWidget):
         fname=<basestring> --> create file
         """
         # If no text is provided, create default content
-        try:
-            if text is None:
-                default_content = True
-                text, enc = encoding.read(self.TEMPLATE_PATH)
-                enc_match = re.search(r'-*- coding: ?([a-z0-9A-Z\-]*) -*-',
-                                      text)
-                if enc_match:
-                    enc = enc_match.group(1)
+        text, enc, default_content = get_default_file_content(
+            self.TEMPLATE_PATH, text=text,
+        )
 
-                # Initialize template variables
-                # Windows
-                username = encoding.to_unicode_from_fs(
-                                os.environ.get('USERNAME', ''))
-                # Linux, Mac OS X
-                if not username:
-                    username = encoding.to_unicode_from_fs(
-                                   os.environ.get('USER', '-'))
-                VARS = {
-                    'date': time.ctime(),
-                    'username': username,
-                }
-                try:
-                    text = text % VARS
-                except Exception:
-                    pass
-            else:
-                default_content = False
-                enc = encoding.read(self.TEMPLATE_PATH)[1]
-        except (IOError, OSError):
-            text = ''
-            enc = 'utf-8'
-            default_content = True
-
-        create_fname = lambda n: to_text_string(_("untitled")) + ("%d.py" % n)  # noqa
+        create_fname = lambda n: str(_("untitled")) + ("%d.py" % n)  # noqa
 
         # Creating editor widget
         if editorstack is None:
@@ -2039,7 +1900,7 @@ class EditorMainWidget(PluginMainWidget):
         else:
             current_es = editorstack
 
-        created_from_here = fname is None
+        created_from_here = fname is None or isinstance(fname, bool)
         if created_from_here:
             if self.untitled_num == 0:
                 for finfo in current_es.data:
@@ -2078,7 +1939,7 @@ class EditorMainWidget(PluginMainWidget):
             fname = osp.abspath(osp.join(basedir, fname))
         else:
             # QString when triggered by a Qt signal
-            fname = osp.abspath(to_text_string(fname))
+            fname = osp.abspath(str(fname))
             index = current_es.has_filename(fname)
             if index is not None and not current_es.close_file(index):
                 return
@@ -2089,8 +1950,16 @@ class EditorMainWidget(PluginMainWidget):
         # Setting empty to True by default to avoid the additional space
         # created at the end of the templates.
         # See: spyder-ide/spyder#12596
-        finfo = self.editorstacks[0].new(fname, enc, text, default_content,
-                                         empty=True)
+        finfo = self.editorstacks[0].new(
+            fname,
+            enc,
+            text,
+            default_content,
+            empty=True,
+            extensions=self._plugin.extensions,
+            panels=self._plugin.panels,
+            shortcuts=self._plugin.shortcuts,
+        )
 
         # This is necessary to avoid an error in our tests
         try:
@@ -2100,6 +1969,12 @@ class EditorMainWidget(PluginMainWidget):
 
         current_es.set_current_filename(finfo.filename)
 
+        # Prevent KeyError when closing all files and not giving focus to
+        # the untitled one that is created before running it.
+        # Fixes spyder-ide/spyder#23299
+        if self.editorstacks[0].get_stack_count() == 1:
+            self.update_run_focus_file()
+
         if not created_from_here:
             self.save(force=True)
 
@@ -2107,66 +1982,18 @@ class EditorMainWidget(PluginMainWidget):
         """Edit new file template"""
         self.load(self.TEMPLATE_PATH)
 
-    def update_recent_file_menu(self):
-        """Update recent file menu"""
-        recent_files = []
-        for fname in self.recent_files:
-            if osp.isfile(fname):
-                recent_files.append(fname)
-
-        self.recent_file_menu.clear_actions()
-        if recent_files:
-            for fname in recent_files:
-                action = create_action(
-                    self, fname,
-                    icon=ima.get_icon_by_extension_or_type(
-                        fname, scale_factor=1.0))
-                action.triggered[bool].connect(self.load)
-                action.setData(to_qvariant(fname))
-
-                self.recent_file_menu.add_action(
-                    action,
-                    section="recent_files_section",
-                    omit_id=True,
-                    before_section="recent_files_actions_section"
-                )
-
-        self.clear_recent_action.setEnabled(len(recent_files) > 0)
-        for menu_action in (self.max_recent_action, self.clear_recent_action):
-            self.recent_file_menu.add_action(
-                menu_action, section="recent_files_actions_section"
-            )
-
-        self.recent_file_menu.render()
-
-    @Slot()
-    def clear_recent_files(self):
-        """Clear recent files list"""
-        self.recent_files = []
-
-    @Slot()
-    def change_max_recent_files(self):
-        """Change max recent files entries"""
-        editorstack = self.get_current_editorstack()
-        mrf, valid = QInputDialog.getInt(
-            editorstack,
-            _('Editor'),
-            _('Maximum number of recent files'),
-            self.get_conf('max_recent_files'),
-            1,
-            35
-        )
-
-        if valid:
-            self.set_conf('max_recent_files', mrf)
-
-    @Slot()
-    @Slot(str)
-    @Slot(str, int, str)
-    @Slot(str, int, str, object)
-    def load(self, filenames=None, goto=None, word='',
-             editorwindow=None, processevents=True, start_column=None,
-             end_column=None, set_focus=True, add_where='end'):
+    def load(
+        self,
+        filenames: list[str] | None = None,
+        goto: int | None = None,
+        word: str = "",
+        editorwindow: EditorMainWindow | None = None,
+        processevents: bool = True,
+        start_column: int | None = None,
+        end_column: int | None = None,
+        set_focus: bool = True,
+        add_where: str = "end",
+    ):
         """
         Load a text file.
 
@@ -2191,79 +2018,18 @@ class EditorMainWidget(PluginMainWidget):
         except (AttributeError, RuntimeError):
             pass
 
-        editor0 = self.get_current_editor()
-        if editor0 is not None:
-            filename0 = self.get_current_filename()
-        else:
-            filename0 = None
-
         if not filenames:
             # Recent files action
             action = self.sender()
             if isinstance(action, QAction):
-                filenames = from_qvariant(action.data(), to_text_string)
-
-        if not filenames:
-            basedir = getcwd_or_home()
-            if self.edit_filetypes is None:
-                self.edit_filetypes = get_edit_filetypes()
-            if self.edit_filters is None:
-                self.edit_filters = get_edit_filters()
-
-            c_fname = self.get_current_filename()
-            if c_fname is not None and c_fname != self.TEMPFILE_PATH:
-                basedir = osp.dirname(c_fname)
-
-            self.sig_redirect_stdio_requested.emit(False)
-            parent_widget = self.get_current_editorstack()
-            if filename0 is not None:
-                selectedfilter = get_filter(self.edit_filetypes,
-                                            osp.splitext(filename0)[1])
-            else:
-                selectedfilter = ''
-
-            if not running_under_pytest():
-                # See: spyder-ide/spyder#3291
-                if sys.platform == 'darwin':
-                    dialog = QFileDialog(
-                        parent=parent_widget,
-                        caption=_("Open file"),
-                        directory=basedir,
-                    )
-                    dialog.setNameFilters(self.edit_filters.split(';;'))
-                    dialog.setOption(QFileDialog.HideNameFilterDetails, True)
-                    dialog.setFilter(QDir.AllDirs | QDir.Files | QDir.Drives
-                                     | QDir.Hidden)
-                    dialog.setFileMode(QFileDialog.ExistingFiles)
-
-                    if dialog.exec_():
-                        filenames = dialog.selectedFiles()
-                else:
-                    filenames, _sf = getopenfilenames(
-                        parent_widget,
-                        _("Open file"),
-                        basedir,
-                        self.edit_filters,
-                        selectedfilter=selectedfilter,
-                        options=QFileDialog.HideNameFilterDetails,
-                    )
-            else:
-                # Use a Qt (i.e. scriptable) dialog for pytest
-                dialog = QFileDialog(parent_widget, _("Open file"),
-                                     options=QFileDialog.DontUseNativeDialog)
-                if dialog.exec_():
-                    filenames = dialog.selectedFiles()
-
-            self.sig_redirect_stdio_requested.emit(True)
-
-            if filenames:
-                filenames = [osp.normpath(fname) for fname in filenames]
-            else:
-                self.__ignore_cursor_history = cursor_history_state
-                return
+                filenames = from_qvariant(action.data(), str)
 
         focus_widget = QApplication.focusWidget()
-        if self.editorwindows and not self.dockwidget.isVisible():
+        if (
+            self.editorwindows
+            and self.dockwidget
+            and not self.dockwidget.isVisible()
+        ):
             # We override the editorwindow variable to force a focus on
             # the editor window instead of the hidden editor dockwidget.
             # See spyder-ide/spyder#5742.
@@ -2271,9 +2037,12 @@ class EditorMainWidget(PluginMainWidget):
                 editorwindow = self.editorwindows[0]
             editorwindow.setFocus()
             editorwindow.raise_()
-        elif (self.dockwidget and not self._is_maximized
-              and not self.dockwidget.isAncestorOf(focus_widget)
-              and not isinstance(focus_widget, CodeEditor)):
+        elif (
+            self.dockwidget
+            and not self._is_maximized
+            and not self.dockwidget.isAncestorOf(focus_widget)
+            and not isinstance(focus_widget, CodeEditor)
+        ):
             self.switch_to_plugin()
 
         def _convert(fname):
@@ -2324,8 +2093,14 @@ class EditorMainWidget(PluginMainWidget):
                 # (the one that can't be destroyed), then cloning this
                 # editor widget in all other editorstacks:
                 finfo = self.editorstacks[0].load(
-                    filename, set_current=False, add_where=add_where,
-                    processevents=processevents)
+                    filename,
+                    set_current=False,
+                    add_where=add_where,
+                    processevents=processevents,
+                    extensions=self._plugin.extensions,
+                    panels=self._plugin.panels,
+                    shortcuts=self._plugin.shortcuts,
+                )
 
                 # This can happen when it was not possible to load filename
                 # from disk.
@@ -2339,7 +2114,7 @@ class EditorMainWidget(PluginMainWidget):
                 slots = self.get_conf('bookmarks', default={})
                 current_editor.set_bookmarks(load_bookmarks(filename, slots))
                 current_es.analyze_script()
-                self.__add_recent_file(filename)
+                self.sig_new_recent_file.emit(filename)
 
             if goto is not None:  # 'word' is assumed to be None as well
                 current_editor.go_to_line(goto[index], word=word,
@@ -2375,13 +2150,16 @@ class EditorMainWidget(PluginMainWidget):
         self._print_editor.set_font(self._font)
 
         # Create printer
-        printer = SpyderPrinter(mode=QPrinter.HighResolution,
-                                header_font=self._font)
+        printer = SpyderPrinter(
+            mode=QPrinter.PrinterMode.HighResolution, header_font=self._font
+        )
         print_dialog = QPrintDialog(printer, self._print_editor)
 
         # Adjust print options when user has selected text
         if editor.has_selected_text():
-            print_dialog.setOption(QAbstractPrintDialog.PrintSelection, True)
+            print_dialog.setOption(
+                QAbstractPrintDialog.PrintDialogOption.PrintSelection, True
+            )
 
             # Copy selection from current editor to print editor
             cursor_1 = editor.textCursor()
@@ -2417,8 +2195,9 @@ class EditorMainWidget(PluginMainWidget):
         self._print_editor.set_font(self._font)
 
         # Create printer
-        printer = SpyderPrinter(mode=QPrinter.HighResolution,
-                                header_font=self._font)
+        printer = SpyderPrinter(
+            mode=QPrinter.PrinterMode.HighResolution, header_font=self._font
+        )
 
         # Create preview
         preview = SpyderPrintPreviewDialog(printer, self)
@@ -2454,6 +2233,8 @@ class EditorMainWidget(PluginMainWidget):
     @Slot()
     def save(self, index=None, force=False):
         """Save file"""
+        if isinstance(index, bool):
+            index = None
         editorstack = self.get_current_editorstack()
         return editorstack.save(index=index, force=force)
 
@@ -2463,7 +2244,13 @@ class EditorMainWidget(PluginMainWidget):
         editorstack = self.get_current_editorstack()
         if editorstack.save_as():
             fname = editorstack.get_current_filename()
-            self.__add_recent_file(fname)
+            self.sig_new_recent_file.emit(fname)
+
+            # We need to call this directly because at least on Windows
+            # editorstack.editor_focus_changed is not emitted after saving the
+            # file (and it's not harmful to do it for other OSes).
+            # Fixes spyder-ide/spyder#23716
+            self.update_run_focus_file()
 
     @Slot()
     def save_copy_as(self):
@@ -2541,7 +2328,7 @@ class EditorMainWidget(PluginMainWidget):
 
     def close_file_from_name(self, filename):
         """Close file from its name"""
-        filename = osp.abspath(to_text_string(filename))
+        filename = osp.abspath(str(filename))
         index = self.get_filename_index(filename)
         if index is not None:
             self.editorstacks[0].close_file(index)
@@ -2552,7 +2339,7 @@ class EditorMainWidget(PluginMainWidget):
 
     def removed_tree(self, dirname):
         """Directory was removed in project explorer widget"""
-        dirname = osp.abspath(to_text_string(dirname))
+        dirname = osp.abspath(str(dirname))
         for fname in self.get_filenames():
             if osp.abspath(fname).startswith(dirname):
                 self.close_file_from_name(fname)
@@ -2567,7 +2354,7 @@ class EditorMainWidget(PluginMainWidget):
         widget or the project explorer. The file may not be opened in the
         editor.
         """
-        filename = osp.abspath(to_text_string(source))
+        filename = osp.abspath(str(source))
         index = self.get_filename_index(filename)
 
         if index is not None or editorstack_id_str is not None:
@@ -2586,14 +2373,47 @@ class EditorMainWidget(PluginMainWidget):
 
     def renamed_tree(self, source, dest):
         """Directory was renamed in file explorer or in project explorer."""
-        dirname = osp.abspath(to_text_string(source))
-        tofile = to_text_string(dest)
+        dirname = osp.abspath(str(source))
+        dirname_with_sep = dirname + osp.sep
+        tofile = str(dest)
         for fname in self.get_filenames():
-            if osp.abspath(fname).startswith(dirname):
-                source_re = "^" + re.escape(source)
+            if osp.abspath(fname).startswith(dirname_with_sep):
+                source_re = "^" + re.escape(dirname)
                 dest_quoted = dest.replace("\\", r"\\")
                 new_filename = re.sub(source_re, dest_quoted, fname)
                 self.renamed(source=fname, dest=new_filename)
+
+    # ---- Edit
+    # -------------------------------------------------------------------------
+    def undo(self) -> None:
+        editor = self.get_current_editor()
+        if editor is not None:
+            editor.undo()
+
+    def redo(self) -> None:
+        editor = self.get_current_editor()
+        if editor is not None:
+            editor.redo()
+
+    def cut(self) -> None:
+        editor = self.get_current_editor()
+        if editor is not None:
+            editor.cut()
+
+    def copy(self) -> None:
+        editor = self.get_current_editor()
+        if editor is not None:
+            editor.copy()
+
+    def paste(self) -> None:
+        editor = self.get_current_editor()
+        if editor is not None:
+            editor.paste()
+
+    def select_all(self) -> None:
+        editor = self.get_current_editor()
+        if editor is not None:
+            editor.selectAll()
 
     # ---- Source code
     # -------------------------------------------------------------------------
@@ -2690,6 +2510,27 @@ class EditorMainWidget(PluginMainWidget):
         self.switch_to_plugin()
         editorstack = self.get_current_editorstack()
         editorstack.fix_indentation()
+    
+    @Slot()
+    def collapse_all(self):
+        self.switch_to_plugin()
+        editor = self.get_current_editor()
+        if editor is not None:
+            editor.collapse_all()
+
+    @Slot()
+    def expand_all(self):
+        self.switch_to_plugin()
+        editor = self.get_current_editor()
+        if editor is not None:
+            editor.expand_all()
+    
+    @Slot()
+    def collapse_expand_current_region(self):
+        self.switch_to_plugin()
+        editor = self.get_current_editor()
+        if editor is not None:
+            editor.collapse_expand_current_region()
 
     # ---- Cursor position history management
     # -------------------------------------------------------------------------
@@ -2737,7 +2578,7 @@ class EditorMainWidget(PluginMainWidget):
         self.update_cursorpos_actions()
 
     def text_changed_at(self, filename, positions):
-        self.last_edit_cursor_pos = (to_text_string(filename), positions)
+        self.last_edit_cursor_pos = (str(filename), positions)
 
     def current_file_changed(self, filename, position, line, column):
         editor = self.get_current_editor()
@@ -2747,7 +2588,7 @@ class EditorMainWidget(PluginMainWidget):
         if editor:
             cursors = tuple(editor.all_cursors)
             if not editor.multi_cursor_ignore_history:
-                self.add_cursor_to_history(to_text_string(filename), cursors)
+                self.add_cursor_to_history(str(filename), cursors)
 
             # Hide any open tooltips
             current_stack = self.get_current_editorstack()
@@ -2765,7 +2606,7 @@ class EditorMainWidget(PluginMainWidget):
             filename = code_editor.filename
             cursors = tuple(code_editor.all_cursors)
             if not editor.multi_cursor_ignore_history:
-                self.add_cursor_to_history(to_text_string(filename), cursors)
+                self.add_cursor_to_history(str(filename), cursors)
 
     def remove_file_cursor_history(self, id, filename):
         """Remove the cursor history of a file if the file is closed."""
@@ -2804,11 +2645,14 @@ class EditorMainWidget(PluginMainWidget):
         if positions[-1] < character_count:
             editor.set_cursor_position(positions[-1])
 
-        for position in positions[:-1]:
-            if position < character_count:
-                cursor = editor.textCursor()
-                cursor.setPosition(position)
-                editor.add_cursor(cursor)
+        if editor.multi_cursor_enabled:
+            editor.clear_extra_cursors()
+            for position in positions[:-1]:
+                if position < character_count:
+                    cursor = editor.textCursor()
+                    cursor.setPosition(position)
+                    editor.extra_cursors.append(cursor)
+            editor.merge_extra_cursors(True)
 
     def _pop_next_cursor_diff(self, history, current_filename,
                               current_cursors):
@@ -2884,8 +2728,7 @@ class EditorMainWidget(PluginMainWidget):
             editor = self.get_current_editor()
             editor.clear_extra_cursors()
             editor.setTextCursor(current_cursors[-1])
-            for cursor in current_cursors[:-1]:
-                editor.add_cursor(cursor)
+            editor.extra_cursors = list(current_cursors[:-1])
             editor.merge_extra_cursors(True)
             editor.ensureCursorVisible()
         self.__ignore_cursor_history = False
@@ -3103,7 +2946,6 @@ class EditorMainWidget(PluginMainWidget):
 
     def get_run_configuration(self, metadata_id: str) -> RunConfiguration:
         editorstack = self.get_current_editorstack()
-        self.focus_run_configuration(metadata_id)
         if self.get_conf('save_all_before_run', section="run"):
             editorstack.save_all(save_new_files=False)
         metadata = self.metadata_per_id[metadata_id]
@@ -3140,11 +2982,11 @@ class EditorMainWidget(PluginMainWidget):
             else:
                 text, offsets, line_cols, enc = editorstack.get_selection()
 
-            # Don't advance line if the selection includes multiple lines. That
+            # Don't advance line if there is text selected in the editor. That
             # was the behavior in Spyder 5 and users are accustomed to it.
-            # Fixes spyder-ide/spyder#22060
-            eol = self.get_current_editor().get_line_separator()
-            if extra_action_name == ExtraAction.Advance and not (eol in text):
+            # Fixes spyder-ide/spyder#22060 and spyder-ide/spyder#24091
+            has_selection = self.get_current_editor().has_selected_text()
+            if extra_action_name == ExtraAction.Advance and not has_selection:
                 editorstack.advance_line()
 
             context_name = 'Selection'
@@ -3196,14 +3038,9 @@ class EditorMainWidget(PluginMainWidget):
         if current_fname != fname:
             editorstack.set_current_filename(fname)
 
-    def trigger_run_action(self, action_id):
-        """Trigger a run action according to its id."""
-        action = self.get_action(action_id, plugin=Plugins.Run)
-        action.trigger()
-
-    def trigger_debugger_action(self, action_id):
-        """Trigger a run action according to its id."""
-        action = self.get_action(action_id, plugin=Plugins.Debugger)
+    def trigger_action(self, action_id, plugin):
+        """Trigger an action according to its id and plugin."""
+        action = self.get_action(action_id, plugin=plugin)
         action.trigger()
 
     # ---- Code bookmarks
@@ -3274,24 +3111,20 @@ class EditorMainWidget(PluginMainWidget):
         # See: spyder-ide/spyder#9915
 
     @on_conf_change(
-        option=[
-            ('provider_configuration', 'lsp', 'values', 'pycodestyle'),
-            ('provider_configuration', 'lsp', 'values', 'pydocstyle')
-        ],
-        section='completions'
+        option=('providers', 'pylsp', 'values', 'pydocstyle'),
+        section='language_services'
     )
-    def on_completions_checkable_action_change(self, option, value):
-        option = option[-1]  # Get 'pycodestyle' or 'pydocstyle'
-        self._on_checkable_action_change(option, value)
+    def on_completions_checkable_action_change(self, value):
+        self._on_checkable_action_change('pydocstyle', value)
 
     @on_conf_change(
         option=[
             'blank_spaces',
-            'scroll_past_end',
+            'wrap',
             'indent_guides',
             'code_folding',
             'show_class_func_dropdown',
-            'underline_errors'
+            'underline_errors',
         ]
     )
     def on_editor_checkable_action_change(self, option, value):
@@ -3419,6 +3252,7 @@ class EditorMainWidget(PluginMainWidget):
                     editorstack.tabs.refresh_style()
         else:
             self.__load_temp_file()
+
         self.set_create_new_file_if_empty(True)
         self.sig_open_files_finished.emit()
 
@@ -3435,15 +3269,230 @@ class EditorMainWidget(PluginMainWidget):
     # -------------------------------------------------------------------------
     @Slot()
     def go_to_next_file(self):
-        """Switch to next file tab on the current editor stack."""
-        editorstack = self.get_current_editorstack()
-        editorstack.tabs.tab_navigate(+1)
+        """Switch to next file tab on the focused editor stack."""
+        editorstack = self.__get_focused_editorstack()
+        if editorstack is not None:
+            editorstack.tabs.tab_navigate(+1)
 
     @Slot()
     def go_to_previous_file(self):
-        """Switch to previous file tab on the current editor stack."""
-        editorstack = self.get_current_editorstack()
-        editorstack.tabs.tab_navigate(-1)
+        """Switch to previous file tab on the focused editor stack."""
+        editorstack = self.__get_focused_editorstack()
+        if editorstack is not None:
+            editorstack.tabs.tab_navigate(-1)
+
+    # ---- CodeEditor context menu
+    # -------------------------------------------------------------------------
+    def add_application_actions_to_codeeditor_context_menu(self):
+        # -- Main menu
+        menu = self.get_menu(CodeEditorMenus.ContextMenu)
+
+        # Undo/redo section
+        # TODO: Handle multi-cursor position history
+        for action_name in [ApplicationActions.Undo, ApplicationActions.Redo]:
+            action = self.get_action(action_name, plugin=Plugins.Application)
+            self.add_item_to_menu(
+                action,
+                menu,
+                section=CodeEditorContextMenuSections.UndoRedoSection,
+                before_section=CodeEditorContextMenuSections.EditSection,
+            )
+
+        # Edit section
+        for action_name in [
+            ApplicationActions.Cut,
+            ApplicationActions.Copy,
+            ApplicationActions.Paste,
+            ApplicationActions.SelectAll,
+        ]:
+            action = self.get_action(action_name, plugin=Plugins.Application)
+            self.add_item_to_menu(
+                action,
+                menu,
+                section=CodeEditorContextMenuSections.EditSection,
+                before_section=CodeEditorContextMenuSections.NbformatSection,
+            )
+
+        # -- Read-only menu
+        readonly_menu = self.get_menu(CodeEditorMenus.ReadOnlyMenu)
+
+        # Copy section
+        for action_name in [
+            ApplicationActions.Copy,
+            ApplicationActions.SelectAll,
+        ]:
+            action = self.get_action(action_name, plugin=Plugins.Application)
+            self.add_item_to_menu(
+                action,
+                readonly_menu,
+                section=CodeEditorContextMenuSections.CopySection,
+                before_section=CodeEditorContextMenuSections.ZoomSection,
+            )
+
+    def remove_application_actions_from_codeeditor_context_menu(self):
+        # -- Main menu
+        menu = self.get_menu(CodeEditorMenus.ContextMenu)
+
+        for action_name in [
+            ApplicationActions.Undo,
+            ApplicationActions.Redo,
+            ApplicationActions.Cut,
+            ApplicationActions.Copy,
+            ApplicationActions.Paste,
+            ApplicationActions.SelectAll,
+        ]:
+            self.remove_item_from_menu(action_name, menu)
+
+        # -- Read-only menu
+        readonly_menu = self.get_menu(CodeEditorMenus.ReadOnlyMenu)
+
+        for action_name in [
+            ApplicationActions.Copy,
+            ApplicationActions.SelectAll,
+        ]:
+            self.remove_item_from_menu(action_name, readonly_menu)
+
+    def add_run_actions_to_codeeditor_context_menu(self):
+        main_menu = self.get_menu(CodeEditorMenus.ContextMenu)
+        readonly_menu = self.get_menu(CodeEditorMenus.ReadOnlyMenu)
+
+        for action_name in [
+            "run cell",
+            "run cell and advance",
+            "re-run cell",
+            "run selection and advance",
+        ]:
+            action = self.get_action(action_name, plugin=Plugins.Run)
+            for menu in [main_menu, readonly_menu]:
+                self.add_item_to_menu(
+                    action,
+                    menu,
+                    section=CodeEditorContextMenuSections.RunSection,
+                    before_section=CodeEditorContextMenuSections.InspectSection,
+                )
+
+    def remove_run_actions_from_codeeditor_context_menu(self):
+        main_menu = self.get_menu(CodeEditorMenus.ContextMenu)
+        readonly_menu = self.get_menu(CodeEditorMenus.ReadOnlyMenu)
+
+        for action_name in [
+            "run cell",
+            "run cell and advance",
+            "re-run cell",
+            "run selection and advance",
+        ]:
+            for menu in [main_menu, readonly_menu]:
+                self.remove_item_from_menu(action_name, menu)
+
+    def _setup_codeeditor_context_menu(self):
+        """Setup CodeEditor context menu"""
+        # -- Menus
+        main_menu = self.create_menu(CodeEditorMenus.ContextMenu)
+        readonly_menu = self.create_menu(CodeEditorMenus.ReadOnlyMenu)
+
+        # -- Signals
+        for menu in [main_menu, readonly_menu]:
+            menu.aboutToShow.connect(self.update_edit_actions)
+
+        # -- Inspect section
+        for action_name in [
+            CodeEditorActions.GoToDefinition,
+            CodeEditorActions.InspectCurrentObject,
+        ]:
+            action = self.get_action(action_name)
+            for menu in [main_menu, readonly_menu]:
+                self.add_item_to_menu(
+                    action,
+                    menu,
+                    section=CodeEditorContextMenuSections.InspectSection,
+                )
+
+        # -- Nbformat section
+        for action_name in [
+            CodeEditorActions.ClearAllOutput,
+            CodeEditorActions.ConvertToPython,
+        ]:
+            action = self.get_action(action_name)
+            self.add_item_to_menu(
+                action,
+                main_menu,
+                section=CodeEditorContextMenuSections.NbformatSection,
+            )
+
+        # Zoom section
+        for action_name in [
+            CodeEditorActions.ZoomIn,
+            CodeEditorActions.ZoomOut,
+            CodeEditorActions.ZoomReset,
+        ]:
+            action = self.get_action(action_name)
+            for menu in [main_menu, readonly_menu]:
+                self.add_item_to_menu(
+                    action,
+                    menu,
+                    section=CodeEditorContextMenuSections.ZoomSection,
+                )
+
+        # Refactor/code section
+        for action_name in [
+            EditorWidgetActions.ToggleComment,
+            CodeEditorActions.Docstring,
+            EditorWidgetActions.FormatCode,
+        ]:
+            action = self.get_action(action_name)
+            self.add_item_to_menu(
+                action,
+                main_menu,
+                section=CodeEditorContextMenuSections.RefactorCodeSection,
+            )
+
+    def _current_editor_clear_all_output(self):
+        editor = self.get_current_editor()
+        if editor:
+            editor.clears_extra_cursors()
+            editor.clear_all_output()
+
+    def _current_editor_convert_notebook(self):
+        editor = self.get_current_editor()
+        if editor:
+            editor.clears_extra_cursors()
+            editor.convert_notebook()
+
+    def _current_editor_go_to_definition(self):
+        editor = self.get_current_editor()
+        if editor:
+            editor.go_to_definition_from_cursor()
+
+    def _current_editor_inspect_current_object(self):
+        editor = self.get_current_editor()
+        if editor:
+            editor.sig_show_object_info.emit(False)
+
+    def _current_editor_zoom_in(self):
+        editor = self.get_current_editor()
+        if editor:
+            editor.zoom_in.emit()
+
+    def _current_editor_zoom_out(self):
+        editor = self.get_current_editor()
+        if editor:
+            editor.zoom_out.emit()
+
+    def _current_editor_zoom_reset(self):
+        editor = self.get_current_editor()
+        if editor:
+            editor.zoom_reset.emit()
+
+    def _current_editor_write_docstring(self):
+        editor = self.get_current_editor()
+        if editor:
+            action = self.get_action(CodeEditorActions.Docstring)
+            writer = editor.writer_docstring
+
+            if action.data()["at_cursor_position"]:
+                writer.write_docstring_at_first_line_of_function()
+            else:
+                editor.for_each_cursor(writer.write_docstring)()
 
     # ---- Misc
     # -------------------------------------------------------------------------
@@ -3458,10 +3507,3 @@ class EditorMainWidget(PluginMainWidget):
         """
         for editorstack in self.editorstacks:
             editorstack.set_current_project_path(root_path)
-
-    def register_panel(self, panel_class, *args, position=Panel.Position.LEFT,
-                       **kwargs):
-        """Register a panel in all the editorstacks in the given position."""
-        for editorstack in self.editorstacks:
-            editorstack.register_panel(
-                panel_class, *args, position=position, **kwargs)

@@ -11,6 +11,7 @@
 import os.path as osp
 from unittest.mock import MagicMock, Mock
 
+from lsprotocol import types as lsp
 from qtpy.QtCore import QCoreApplication, Qt
 
 from spyder.api.plugins import Plugins
@@ -25,7 +26,9 @@ from qtpy.QtWidgets import QMainWindow
 import pytest
 
 from spyder.config.manager import CONF
+from spyder.plugins.debugger.plugin import Debugger
 from spyder.plugins.editor.plugin import Editor
+from spyder.plugins.outlineexplorer.plugin import OutlineExplorer
 
 
 @pytest.fixture
@@ -48,27 +51,60 @@ def editor_plugin(qtbot, monkeypatch):
             else:
                 return Mock()
 
-        def get_plugin(self, plugin_name, error=True):
-            if plugin_name in [
-                    Plugins.IPythonConsole,
-                    Plugins.Projects,
-                    Plugins.Debugger]:
-                return None
-            else:
-                return Mock()
-
+    # Setup main window
     window = MainMock()
     configuration = CONF
+
+    # Setup editor
     editor = Editor(window, configuration)
     editor.on_initialize()
     editor.update_font()  # Set initial font
+
+    # Setup debugger
+    debugger = Debugger(window, configuration)
+    debugger.on_initialize()
+
+    # Setup Outline
+    outline = OutlineExplorer(window, configuration)
+    outline.on_initialize()
+
+    # Set get_plugin for main window
+    def get_plugin(plugin_name, error=True):
+        if plugin_name in [
+            Plugins.IPythonConsole,
+            Plugins.Projects,
+        ]:
+            return None
+        elif plugin_name == Plugins.Editor:
+            return editor
+        elif plugin_name == Plugins.Debugger:
+            return debugger
+        elif plugin_name == Plugins.OutlineExplorer:
+            return outline
+        else:
+            return Mock()
+
+    window.get_plugin = get_plugin
+    debugger.on_editor_available()
+    editor.on_outlineexplorer_available()
+
+    # Language services that consider every language served, so files open
+    # their documents (the requests themselves go to a mock).
+    language_services = Mock()
+    language_services.is_language_supported.return_value = True
+    language_services.capabilities.return_value = lsp.ServerCapabilities()
+    editor.get_widget().set_language_services(language_services)
+
+    # Show window
     window.setCentralWidget(editor.get_widget())
     window.resize(640, 480)
+
     qtbot.addWidget(window)
     window.show()
 
     yield editor
 
+    # Teardown
     editor.on_close()
     CONF.remove_option('editor', 'autosave_mapping')
 
@@ -115,6 +151,7 @@ def editor_plugin_open_files(request, editor_plugin, python_files):
             # To make tests pass
             'indent_chars': '*    *',
             'show_tab_bar': True,
+            'show_filename_toolbar': True,
             'code_folding': True,
             'edge_line': True,
             'indent_guides': False,
@@ -129,22 +166,22 @@ def editor_plugin_open_files(request, editor_plugin, python_files):
             'connect/editor': False,
             # From completions:
             (
-                'provider_configuration',
-                'lsp',
+                'providers',
+                'pylsp',
                 'values',
                 'enable_hover_hints'
             ): True,
             (
-                'provider_configuration',
-                'lsp',
+                'providers',
+                'pylsp',
                 'values',
                 'format_on_save'
             ): False,
             (
-                "provider_configuration",
-                "lsp",
+                "providers",
+                "pylsp",
                 "values",
-                "pycodestyle/max_line_length",
+                "flake8/max_line_length",
             ): 79,
         }
 

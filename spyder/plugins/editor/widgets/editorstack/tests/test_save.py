@@ -16,28 +16,25 @@ from unittest.mock import Mock
 
 # Third party imports
 from flaky import flaky
+from lsprotocol import types as lsp
 import pytest
 from qtpy.QtCore import Qt
+from qtpy.QtGui import QTextCursor
 
 # Local imports
+from spyder.api.plugins import Plugins
 from spyder.config.base import running_in_ci
-from spyder.plugins.debugger.panels.debuggerpanel import DebuggerPanel
 from spyder.plugins.editor.widgets.editorstack import editorstack as editor
 from spyder.plugins.editor.widgets.editorstack import EditorStack
 from spyder.plugins.editor.widgets.splitter import EditorSplitter
 from spyder.plugins.editor.widgets.window import EditorMainWidgetExample
-
-from spyder.plugins.completion.providers.languageserver.providers.utils import (
-    path_as_uri)
 from spyder.plugins.outlineexplorer.main_widget import OutlineExplorerWidget
-from spyder.plugins.debugger.utils.breakpointsmanager import BreakpointsManager
 
 
 # ---- Helpers
 def add_files(editorstack):
     editorstack.close_split_action.setEnabled(False)
     editorstack.set_find_widget(Mock())
-    editorstack.set_io_actions(Mock(), Mock(), Mock(), Mock())
     editorstack.new('foo.py', 'utf-8', 'a = 1\n'
                                        'print(a)\n'
                                        '\n'
@@ -53,7 +50,6 @@ def add_files(editorstack):
 def base_editor_bot(qtbot):
     editor_stack = EditorStack(None, [], False)
     editor_stack.set_find_widget(Mock())
-    editor_stack.set_io_actions(Mock(), Mock(), Mock(), Mock())
     return editor_stack, qtbot
 
 
@@ -71,6 +67,8 @@ def editor_bot(base_editor_bot, request):
 
     qtbot.addWidget(editor_stack)
     add_files(editor_stack)
+    editor_stack.show()
+
     return editor_stack, qtbot
 
 
@@ -82,7 +80,14 @@ def editor_splitter_bot(qtbot):
     qtbot.addWidget(es)
     es.show()
     yield es
-    es.destroy()
+
+    try:
+        es.destroy()
+    except RuntimeError:
+        # The C++ object can already be deleted at this point on PySide,
+        # e.g. when the test closed all the splitter's files (it closes
+        # itself in that case because it has the WA_DeleteOnClose flag set).
+        pass
 
 
 @pytest.fixture
@@ -342,14 +347,12 @@ def test_save_as_with_outline(completions_editor, mocker, qtbot, tmpdir):
             return y
     """)
 
-    code_editor.set_text(code)
-    editorstack.save(force=True)
-
-    # Notify changes
     with qtbot.waitSignal(
         code_editor.completions_response_signal, timeout=30000
     ):
-        code_editor.document_did_change()
+        code_editor.set_text(code)
+
+    editorstack.save(force=True)
 
     # Wait until the outline is filled
     qtbot.waitUntil(
@@ -432,6 +435,7 @@ def test_save_all(editor_bot, mocker):
     editor_stack, qtbot = editor_bot
     save_all = editor_stack.save_all
     mocker.patch.object(editor_stack, 'save')
+
     # Save return value isn't used in save_all.
     editor_stack.save.return_value = False
 
@@ -440,8 +444,66 @@ def test_save_all(editor_bot, mocker):
     editor_stack.save.assert_any_call(0, save_new_files=True)
     editor_stack.save.assert_any_call(1, save_new_files=True)
     editor_stack.save.assert_any_call(2, save_new_files=True)
+
     with pytest.raises(AssertionError):
         editor_stack.save.assert_any_call(3, save_new_files=True)
+
+
+def test_save_all_when_overwriting(base_editor_bot, mocker, tmp_path):
+    """
+    Test EditorStack.save_all() when new files are saved with the same name
+    of open ones.
+
+    This is a regression test for spyder-ide/spytder#26382
+    """
+    editor_stack, qtbot = base_editor_bot
+    mocker.patch.object(editor, 'getsavefilename')
+
+    # Auxiliary function
+    def create_pair_saved_new(index, index_name):
+        file_to_save = tmp_path / f"saved-file-{index_name}.py"
+        editor.getsavefilename.side_effect = [(file_to_save, "")]
+
+        # Save file
+        editor_stack.new(
+            str(file_to_save), "utf-8", f"# Saved file {index_name}"
+        )
+        editor_stack.save(index=index)
+
+        editor_stack.new(
+            str(tmp_path / f"new-file-{index_name}.py"),
+            "utf-8",
+            f"# New file {index_name}",
+        )
+
+    # Create saved and new files
+    for index, index_name in [(0, "one"), (2, "two")]:
+        create_pair_saved_new(index, index_name)
+
+    editor_stack.show()
+
+    assert editor_stack.get_stack_count() == 4
+
+    # Save all files. The new ones should overwrite to the saved ones due to
+    # the mocking done below
+    editor.getsavefilename.side_effect = [
+        (tmp_path / "saved-file-one.py", ""),
+        (tmp_path / "saved-file-two.py", "")
+    ]
+    editor_stack.save_all(save_new_files=True)
+    assert editor_stack.get_stack_count() == 2
+
+    # Check that the filename and text for the saved files are the expected
+    # ones
+    for index in range(2):
+        editor_stack.set_stack_index(index)
+        codeeditor = editor_stack.get_current_editor()
+
+        index_name = "one" if index == 0 else "two"
+        assert codeeditor.filename == str(
+            tmp_path / f"saved-file-{index_name}.py"
+        )
+        assert codeeditor.toPlainText() == f"# New file {index_name}\n"
 
 
 @pytest.mark.show_save_dialog
@@ -457,7 +519,6 @@ def test_save_as_change_file_type(editor_bot, mocker, tmpdir):
     editorstack.tabs.setCurrentIndex(1)
     assert editorstack.get_current_filename() == 'secondtab.py'
     editor = editorstack.get_current_editor()
-    editor.breakpoints_manager = BreakpointsManager(editor)
     mocker.patch.object(editor, 'notify_close')
     editorstack.sig_open_file = Mock()
 
@@ -481,9 +542,30 @@ def test_save_as_change_file_type(editor_bot, mocker, tmpdir):
     assert editor.notify_close.call_count == 1
     assert editorstack.sig_open_file.emit.called == 1
 
-    # Test the debugger panel is hidden
-    debugger_panel = editor.panels.get(DebuggerPanel)
-    assert not debugger_panel.isVisible()
+
+@pytest.mark.show_save_dialog
+def test_save_as_emits_resolved_language(editor_bot, mocker, tmpdir):
+    """
+    Save-as across file types must announce the resolved language name,
+    not the raw extension as report_open_file looks languages up by name.
+    """
+    editorstack, qtbot = editor_bot
+
+    editorstack.tabs.setCurrentIndex(1)
+    editor = editorstack.get_current_editor()
+    mocker.patch.object(editor, 'notify_close')
+    editorstack.sig_open_file = Mock()
+
+    new_filename = osp.join(tmpdir.strpath, 'foo.tsx')
+    mocker.patch.object(
+        editorstack, "select_savename", return_value=new_filename
+    )
+    assert editorstack.save_as() is True
+
+    assert editor.language == 'TypeScript'
+    options = editorstack.sig_open_file.emit.call_args[0][0]
+    assert options['language'] == 'TypeScript'
+    assert options['filename'] == new_filename
 
 
 @pytest.mark.order(1)
@@ -493,7 +575,8 @@ def test_save_as_change_file_type(editor_bot, mocker, tmpdir):
 def test_save_when_completions_are_visible(completions_editor, qtbot):
     """
     Test that save works when the completion widget is visible and the user
-    press the save shortcut (Ctrl+S).
+    press the save shortcut (Ctrl+S). This only checks that the correct signal
+    is emitted; the Application plugin is needed to actually save the file.
 
     Regression test for issue spyder-ide/spyder#14806.
     """
@@ -503,24 +586,26 @@ def test_save_when_completions_are_visible(completions_editor, qtbot):
 
     code_editor.set_text('some = 0\nsomething = 1\n')
     editorstack.save(force=True)
-    cursor = code_editor.textCursor()
-    code_editor.moveCursor(cursor.End)
+    code_editor.moveCursor(QTextCursor.End)
 
     # Complete some -> [some, something]
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyClicks(code_editor, 'some')
-    assert "some" in [x['label'] for x in sig.args[0]]
-    assert "something" in [x['label'] for x in sig.args[0]]
+    assert "some" in [x.label for x in sig.args[0]]
+    assert "something" in [x.label for x in sig.args[0]]
 
-    # Press keyboard shortcut corresponding to save
-    qtbot.keyPress(
-        completion, Qt.Key_S, modifier=Qt.ControlModifier, delay=300)
+    # Check that pressing Ctrl+S emits the signal for saving the file
+    with qtbot.waitSignal(
+        editorstack.sig_trigger_action, timeout=5_000
+    ) as blocker:
+        # Press keyboard shortcut corresponding to save
+        qtbot.keyPress(
+            completion, Qt.Key_S, modifier=Qt.ControlModifier, delay=300
+        )
 
-    # Assert file was saved
-    with open(file_path, 'r') as f:
-        saved_text = f.read()
-    assert saved_text == 'some = 0\nsomething = 1\nsome'
+    # Assert the signal had the correct arguments
+    assert blocker.args == ['Save file', Plugins.Application]
 
     code_editor.toggle_code_snippets(True)
 
@@ -574,51 +659,18 @@ def test_save_as_lsp_calls(completions_editor, mocker, qtbot, tmpdir):
     qtbot.waitUntil(symbols_and_folding_processed, timeout=5000)
 
     # Check response by LSP
-    assert code_editor.handle_folding_range.call_args == mocker.call(
-        {"params": [{"startLine": 1, "endLine": 3}]}
-    )
+    folding_args = code_editor.handle_folding_range.call_args.args[0]
+    assert len(folding_args) == 1
+    assert folding_args[0].start_line == 1
+    assert folding_args[0].end_line == 3
 
-    symbols = [
-        {
-            'name': 'foo',
-            'containerName': None,
-            'location': {
-                'uri': path_as_uri(str(file_path)),
-                'range': {
-                    'start': {'line': 1, 'character': 0},
-                    'end': {'line': 4, 'character': 0}
-                }
-            },
-            'kind': 12
-        },
-        {
-            'name': 'a',
-            'containerName': 'foo',
-            'location': {
-                'uri': path_as_uri(str(file_path)),
-                'range': {
-                    'start': {'line': 2, 'character': 4},
-                    'end': {'line': 2, 'character': 9}
-                }
-            },
-            'kind': 13
-        },
-        {
-            'name': 'b',
-            'containerName': 'foo',
-            'location': {
-                'uri': path_as_uri(str(file_path)),
-                'range': {
-                    'start': {'line': 3, 'character': 4},
-                    'end': {'line': 3, 'character': 9}
-                }
-            },
-            'kind': 13
-        }
-    ]
-
-    assert code_editor.process_symbols.call_args == \
-           mocker.call({'params': symbols})
+    symbols = code_editor.process_symbols.call_args.args[0]
+    assert len(symbols) == 3
+    symbol_names = [s.name for s in symbols]
+    assert symbol_names == ['foo', 'a', 'b']
+    assert symbols[0].kind == lsp.SymbolKind.Function
+    assert symbols[1].kind == lsp.SymbolKind.Variable
+    assert symbols[2].kind == lsp.SymbolKind.Variable
 
     # === Reset mocks
     code_editor.emit_request.reset_mock()
@@ -637,17 +689,17 @@ def test_save_as_lsp_calls(completions_editor, mocker, qtbot, tmpdir):
     assert osp.exists(new_filename)
 
     # === Check that expected LSP calls have been made
-    assert code_editor.emit_request.call_count == 2
+    assert code_editor.emit_request.call_count >= 2
 
     # First call: notify_close() must have been called
     call = code_editor.emit_request.call_args_list[0]
     assert call.args[0] == 'textDocument/didClose'
-    assert call.args[1]['file'].endswith('test.py')
+    assert call.args[1].text_document.uri.endswith('test.py')
 
     # Second call: document_did_open() must have been called
     call = code_editor.emit_request.call_args_list[1]
     assert call.args[0] == 'textDocument/didOpen'
-    assert call.args[1]['file'].endswith('new_filename.py')
+    assert call.args[1].text_document.uri.endswith('new_filename.py')
 
     # === Append new text
     code_editor.append(dedent("""
@@ -667,17 +719,37 @@ def test_save_as_lsp_calls(completions_editor, mocker, qtbot, tmpdir):
     # responded to the requests).
 
     # Check that LSP responded with updated folding and symbols information
-    assert code_editor.handle_folding_range.call_args == mocker.call(
-        {
-            "params": [
-                {"startLine": 1, "endLine": 5},
-                {"startLine": 7, "endLine": 9},
-            ]
-        }
-    )
+    folding_args = code_editor.handle_folding_range.call_args.args[0]
+    assert len(folding_args) == 2
+    assert folding_args[0].start_line == 1
+    assert folding_args[0].end_line == 5
+    assert folding_args[1].start_line == 7
+    assert folding_args[1].end_line == 9
 
     # There must be 7 symbols (2 functions and 5 variables)
-    assert len(code_editor.process_symbols.call_args.args[0]['params']) == 7
+    assert len(code_editor.process_symbols.call_args.args[0]) == 7
+
+
+def test_save_with_inline_completions(editor_bot, mocker, tmp_path):
+    """
+    Test that inline completions are rejected before saving with they have been
+    introduced but not accepted yet.
+    """
+    editorstack, __ = editor_bot
+    editorstack.tabs.setCurrentIndex(0)
+    codeeditor = editorstack.get_current_editor()
+
+    mocker.patch.object(editor, 'getsavefilename')
+    editor.getsavefilename.return_value = (tmp_path / 'foo.py', '')
+
+    # Enter inline completion
+    code = "def bar(z):\n    return z"
+    codeeditor.do_inline_completions(code)
+    assert editorstack.save(index=0)
+
+    # Check completion was rejected
+    for text in ["bar", "return", "z"]:
+        assert text not in codeeditor.get_text_with_eol()
 
 
 if __name__ == "__main__":

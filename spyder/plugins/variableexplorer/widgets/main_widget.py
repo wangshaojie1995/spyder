@@ -9,7 +9,7 @@ Variable Explorer Main Plugin Widget.
 """
 
 # Third party imports
-from qtpy.QtCore import QTimer, Slot, Signal
+from qtpy.QtCore import Qt, QTimer, Slot, Signal
 from qtpy.QtWidgets import QAction
 
 # Local imports
@@ -20,6 +20,7 @@ from spyder.plugins.variableexplorer.widgets.namespacebrowser import (
     NamespaceBrowser)
 from spyder.utils.icon_manager import ima
 from spyder.utils.programs import is_module_installed
+from spyder.utils.qthelpers import mimedata2url
 
 
 # =============================================================================
@@ -47,6 +48,7 @@ class VariableExplorerWidgetActions:
     # Resize
     ResizeRowsAction = 'resize_rows_action'
     ResizeColumnsAction = 'resize_columns_action'
+    CloseAllEditors = 'close_all_editors_action'
 
 
 class VariableExplorerWidgetOptionsMenuSections:
@@ -95,6 +97,14 @@ class VariableExplorerWidget(ShellConnectMainWidget):
 
     # PluginMainWidget class constants
     ENABLE_SPINNER = True
+    SHOW_MESSAGE_WHEN_EMPTY = True
+    IMAGE_WHEN_EMPTY = "variable-explorer"
+    MESSAGE_WHEN_EMPTY = _("No variables to show")
+    DESCRIPTION_WHEN_EMPTY = _(
+        "Run code in the Editor or IPython console to see any global "
+        "variables listed here for exploration and editing."
+    )
+    HELP_URL = "https://docs.spyder-ide.org/current/panes/variableexplorer"
 
     # Other class constants
     INITIAL_FREE_MEMORY_TIME_TRIGGER = 60 * 1000  # ms
@@ -121,6 +131,7 @@ class VariableExplorerWidget(ShellConnectMainWidget):
 
     def __init__(self, name=None, plugin=None, parent=None):
         super().__init__(name, plugin, parent)
+        self.setAcceptDrops(True)
 
         # Widgets
         self.context_menu = None
@@ -130,6 +141,33 @@ class VariableExplorerWidget(ShellConnectMainWidget):
         # Attributes
         self._is_filter_button_checked = True
         self.plots_plugin_enabled = False
+
+    # ---- Qt overrides
+    # ------------------------------------------------------------------------
+    def dragEnterEvent(self, event):
+        """Allow user to drag files"""
+        if mimedata2url(event.mimeData()):
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        """Allow user to move files"""
+        if mimedata2url(event.mimeData()):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        """Allow user to drop supported files"""
+        urls = mimedata2url(event.mimeData())
+        if urls:
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+            self.import_data(urls)
+        else:
+            event.ignore()
 
     # ---- PluginMainWidget API
     # ------------------------------------------------------------------------
@@ -188,6 +226,13 @@ class VariableExplorerWidget(ShellConnectMainWidget):
             _("Resize columns to contents"),
             icon=self.create_icon('collapse_column'),
             triggered=self.resize_columns
+        )
+
+        close_all_editors_action = self.create_action(
+            VariableExplorerWidgetActions.CloseAllEditors,
+            _("Close all viewers"),
+            icon=self.create_icon("filecloseall"),
+            triggered=self.close_all_editors
         )
 
         self.paste_action = self.create_action(
@@ -302,7 +347,11 @@ class VariableExplorerWidget(ShellConnectMainWidget):
         self._enable_filter_actions(self.get_conf('filter_on'))
 
         # Resize
-        for item in [resize_rows_action, resize_columns_action]:
+        for item in [
+            resize_rows_action,
+            resize_columns_action,
+            close_all_editors_action,
+        ]:
             self.add_item_to_menu(
                 item,
                 menu=options_menu,
@@ -311,8 +360,13 @@ class VariableExplorerWidget(ShellConnectMainWidget):
 
         # Main toolbar
         main_toolbar = self.get_main_toolbar()
-        for item in [import_data_action, save_action, save_as_action,
-                     reset_namespace_action]:
+        for item in [
+            import_data_action,
+            save_action,
+            save_as_action,
+            reset_namespace_action,
+            close_all_editors_action,
+        ]:
             self.add_item_to_toolbar(
                 item,
                 toolbar=main_toolbar,
@@ -460,7 +514,7 @@ class VariableExplorerWidget(ShellConnectMainWidget):
 
     def update_actions(self):
         """Update the actions."""
-        if self.is_current_widget_empty():
+        if self.is_current_widget_error_message():
             self._set_main_toolbar_state(False)
             return
         else:
@@ -513,11 +567,16 @@ class VariableExplorerWidget(ShellConnectMainWidget):
     def create_new_widget(self, shellwidget):
         """Create new NamespaceBrowser."""
         nsb = NamespaceBrowser(self)
+
         nsb.sig_hide_finder_requested.connect(self.hide_finder)
         nsb.sig_free_memory_requested.connect(self.free_memory)
         nsb.sig_start_spinner_requested.connect(self.start_spinner)
         nsb.sig_stop_spinner_requested.connect(self.stop_spinner)
         nsb.sig_show_figure_requested.connect(self.sig_show_figure_requested)
+        nsb.sig_show_empty_message_requested.connect(
+            self.switch_empty_message
+        )
+
         nsb.set_shellwidget(shellwidget)
         nsb.plots_plugin_enabled = self.plots_plugin_enabled
         nsb.setup()
@@ -550,19 +609,19 @@ class VariableExplorerWidget(ShellConnectMainWidget):
         """
         Import data in current namespace.
         """
-        if not self.is_current_widget_empty():
+        if not self.is_current_widget_error_message():
             nsb = self.current_widget()
             nsb.refresh_table()
             nsb.import_data(filenames=filenames)
 
     def save_data(self):
-        if not self.is_current_widget_empty():
+        if not self.is_current_widget_error_message():
             nsb = self.current_widget()
             nsb.save_data()
             self.update_actions()
 
     def reset_namespace(self):
-        if not self.is_current_widget_empty():
+        if not self.is_current_widget_error_message():
             nsb = self.current_widget()
             nsb.reset_namespace()
 
@@ -570,7 +629,7 @@ class VariableExplorerWidget(ShellConnectMainWidget):
     def toggle_finder(self, checked):
         """Hide or show the finder."""
         widget = self.current_widget()
-        if widget is None or self.is_current_widget_empty():
+        if widget is None or self.is_current_widget_error_message():
             return
         widget.toggle_finder(checked)
 
@@ -581,7 +640,7 @@ class VariableExplorerWidget(ShellConnectMainWidget):
         action.setChecked(False)
 
     def refresh_table(self):
-        if not self.is_current_widget_empty():
+        if not self.is_current_widget_error_message():
             nsb = self.current_widget()
             nsb.refresh_table()
 
@@ -603,6 +662,13 @@ class VariableExplorerWidget(ShellConnectMainWidget):
     def resize_columns(self):
         if self._current_editor is not None:
             self._current_editor.resize_column_contents()
+
+    def close_all_editors(self):
+        for index in range(self.count()):
+            nsb = self._stack.widget(index)
+            editor = getattr(nsb, 'editor', None)
+            if editor is not None:
+                editor.close_all_editors()
 
     def paste(self):
         self._current_editor.paste()
@@ -645,7 +711,7 @@ class VariableExplorerWidget(ShellConnectMainWidget):
     @property
     def _current_editor(self):
         editor = None
-        if not self.is_current_widget_empty():
+        if not self.is_current_widget_error_message():
             nsb = self.current_widget()
             editor = nsb.editor
         return editor

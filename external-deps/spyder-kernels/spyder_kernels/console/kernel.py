@@ -20,6 +20,7 @@ import sys
 import traceback
 import tempfile
 import threading
+import inspect
 import cloudpickle
 
 # Third-party imports
@@ -35,10 +36,14 @@ import spyder_kernels
 from spyder_kernels.comms.commbase import stacksummary_to_json
 from spyder_kernels.comms.frontendcomm import FrontendComm
 from spyder_kernels.comms.decorators import (
-    register_comm_handlers, comm_handler)
+    comm_handler,
+    kernel_config,
+    register_comm_handlers,
+)
 from spyder_kernels.utils.pythonenv import (
     get_env_dir,
     is_conda_env,
+    is_pixi_env,
     is_pyenv_env,
     PythonEnvInfo,
     PythonEnvType,
@@ -47,7 +52,7 @@ from spyder_kernels.utils.iofuncs import iofunctions
 from spyder_kernels.utils.mpl import automatic_backend, MPL_BACKENDS_TO_SPYDER
 from spyder_kernels.utils.nsview import (
     get_remote_data, make_remote_view, get_size)
-from spyder_kernels.utils.style import create_style_class
+from spyder_kernels.utils.style import create_pygments_dict
 from spyder_kernels.console.shell import SpyderShell
 from spyder_kernels.comms.utils import WriteContext
 
@@ -93,6 +98,14 @@ class SpyderKernel(IPythonKernel):
         # To save the python env info
         self.pythonenv_info: PythonEnvInfo = {}
 
+        # Store original sys.path. Kernels are started with PYTHONPATH
+        # removed from environment variables, so this will never have
+        # user paths and should be clean.
+        self._sys_path = sys.path.copy()
+
+        # load configuration functions
+        self._load_config_methods()
+
     @property
     def kernel_info(self):
         # Used for checking correct version by spyder
@@ -105,7 +118,8 @@ class SpyderKernel(IPythonKernel):
         })
         return infos
 
-    # -- Public API -----------------------------------------------------------
+    # ---- Public API
+    # -------------------------------------------------------------------------
     def frontend_call(self, blocking=False, broadcast=True,
                       timeout=None, callback=None, display_error=False):
         """Call the frontend."""
@@ -142,11 +156,15 @@ class SpyderKernel(IPythonKernel):
         except Exception:
             pass
 
-    def enable_faulthandler(self):
+    @kernel_config("faulthandler")
+    def enable_faulthandler(self, enable=True):
         """
         Open a file to save the faulthandling and identifiers for
         internal threads.
         """
+        if not enable:
+            return
+
         fault_dir = None
         if sys.platform.startswith('linux'):
             # Do not use /tmp for temporary files
@@ -368,6 +386,14 @@ class SpyderKernel(IPythonKernel):
         """Get the value of a variable"""
         ns = self.shell._get_current_namespace()
         value = ns[name]
+
+        if str(type(value)) in [
+            "<class 'polars.dataframe.frame.DataFrame'>",
+            "<class 'polars.series.series.Series'>"
+        ]:
+            # Convert polars dataframes and series to pandas
+            value = value.to_pandas()
+
         if encoded:
             # Encode with cloudpickle
             value = cloudpickle.dumps(value)
@@ -443,9 +469,21 @@ class SpyderKernel(IPythonKernel):
         return iofunctions.save(data, filename)
 
     # --- For Pdb
-    def _do_complete(self, code, cursor_pos):
+    async def _do_complete(self, code, cursor_pos):
         """Call parent class do_complete"""
-        return super(SpyderKernel, self).do_complete(code, cursor_pos)
+        super_method = super().do_complete
+
+        # handle async def do_comlpete
+        if inspect.iscoroutinefunction(super_method):
+            return await super_method(code, cursor_pos)
+
+        result = super_method(code, cursor_pos)
+
+        # handle sync do_complete, returns a Future.
+        if inspect.isawaitable(result):
+            result = await result
+
+        return result
 
     def do_complete(self, code, cursor_pos):
         """
@@ -554,7 +592,7 @@ class SpyderKernel(IPythonKernel):
             # magic but not through our Preferences.
             return -1
 
-    @comm_handler
+    @kernel_config("matplotlib")
     def set_matplotlib_conf(self, conf):
         """Set matplotlib configuration"""
         pylab_autoload_n = 'pylab/autoload'
@@ -603,14 +641,17 @@ class SpyderKernel(IPythonKernel):
             self._set_mpl_backend(pylab_backend_o, pylab_autoload_o)
 
     # -- For completions
+    @kernel_config("jedi_completer")
     def set_jedi_completer(self, use_jedi):
         """Enable/Disable jedi as the completer for the kernel."""
         self._set_config_option('IPCompleter.use_jedi', use_jedi)
 
+    @kernel_config("greedy_completer")
     def set_greedy_completer(self, use_greedy):
         """Enable/Disable greedy completer for the kernel."""
         self._set_config_option('IPCompleter.greedy', use_greedy)
 
+    @kernel_config("autocall")
     def set_autocall(self, autocall):
         """Enable/Disable autocall funtionality."""
         self._set_config_option('ZMQInteractiveShell.autocall', autocall)
@@ -621,49 +662,29 @@ class SpyderKernel(IPythonKernel):
         """Set kernel configuration"""
         ret = {}
         for key, value in conf.items():
-            if key == "cwd":
-                self._cwd_initialised = True
-                os.chdir(value)
-                self.publish_state()
-            elif key == "namespace_view_settings":
-                self.namespace_view_settings = value
-                self.publish_state()
-            elif key == "pdb":
-                self.shell.set_pdb_configuration(value)
-            elif key == "faulthandler":
-                if value:
-                    ret[key] = self.enable_faulthandler()
-            elif key == "special_kernel":
+            if key == "special_kernel":
                 try:
-                    self.set_special_kernel(value)
+                    ret[key] = self._config_methods[key](value)
                 except Exception:
                     ret["special_kernel_error"] = value
-            elif key == "color scheme":
-                self.set_color_scheme(value)
-            elif key == "traceback_highlight_style":
-                # This doesn't work in Python 3.8 because the last IPython
-                # version compatible with it doesn't allow to customize the
-                # syntax highlighting scheme used for tracebacks.
-                # Fixes spyder-ide/spyder#23484
-                if sys.version_info >= (3, 9):
-                    self.set_traceback_syntax_highlighting(value)
-            elif key == "jedi_completer":
-                self.set_jedi_completer(value)
-            elif key == "greedy_completer":
-                self.set_greedy_completer(value)
-            elif key == "autocall":
-                self.set_autocall(value)
-            elif key == "matplotlib":
-                self.set_matplotlib_conf(value)
-            elif key == "update_gui":
-                self.shell.update_gui_frontend = value
-            elif key == "wurlitzer":
-                if value:
-                    self._load_wurlitzer()
-            elif key == "autoreload_magic":
-                self._autoreload_magic(value)
+            else:
+                ret[key] = self._config_methods[key](value)
+
         return ret
 
+    @kernel_config("cwd")
+    def set_cwd(self, cwd):
+        if os.path.isdir(cwd):
+            self._cwd_initialised = True
+            os.chdir(cwd)
+            self.publish_state()
+
+    @kernel_config("namespace_view_settings")
+    def set_namespace_view_settings(self, namespace_view_settings):
+        self.namespace_view_settings = namespace_view_settings
+        self.publish_state()
+
+    @kernel_config("color scheme")
     def set_color_scheme(self, color_scheme):
         self.shell.set_spyder_theme(color_scheme)
         self.set_sympy_forecolor(background_color=color_scheme)
@@ -679,17 +700,41 @@ class SpyderKernel(IPythonKernel):
         elif getattr(VerboseTB, '_tb_highlight', None) is not None:
             VerboseTB._tb_highlight = color
 
+    @kernel_config("traceback_highlight_style")
     def set_traceback_syntax_highlighting(self, syntax_style):
         """Set the traceback syntax highlighting style."""
-        import IPython.core.ultratb
-        from IPython.core.ultratb import VerboseTB
+        # Create spyder theme definition and set it
+        from IPython.utils.PyColorize import Theme, theme_table
 
-        IPython.core.ultratb.get_style_by_name = create_style_class
+        linux_theme = theme_table["linux"]
+        neutral_theme = theme_table["neutral"]
 
-        if getattr(VerboseTB, 'tb_highlight_style', None) is not None:
-            VerboseTB.tb_highlight_style = syntax_style
-        elif getattr(VerboseTB, '_tb_highlight_style', None) is not None:
-            VerboseTB._tb_highlight_style = syntax_style
+        base = "default"
+        extra_style = neutral_theme.extra_style
+        if self.shell.get_spyder_theme() == "dark":
+            base = "monokai"
+            extra_style = linux_theme.extra_style
+
+        extra_style.update(create_pygments_dict(syntax_style))
+        theme = Theme("spyder_theme", base, extra_style)
+
+        if ipython_release.version_info[:3] >= (9, 18, 0):
+            theme_table._by_name["spyder_theme"] = theme
+        else:
+            theme_table["spyder_theme"] = theme
+
+        self.shell.run_line_magic("colors", "spyder_theme")
+
+    @kernel_config("update_gui")
+    def set_update_gui(self, update):
+        self.shell.update_gui_frontend = update
+
+    @kernel_config("testing_enabled")
+    def set_testing(self, enabled):
+        """Enable/disable certain features for testing."""
+        if enabled:
+            # Don't load nor save commands history
+            self._set_config_option('HistoryAccessor.enabled', False)
 
     def get_cwd(self):
         """Get current working directory."""
@@ -717,6 +762,7 @@ class SpyderKernel(IPythonKernel):
         except:
             pass
 
+    @kernel_config("special_kernel")
     def set_special_kernel(self, special):
         """
         Check if optional dependencies are available for special consoles.
@@ -770,27 +816,42 @@ class SpyderKernel(IPythonKernel):
         raise NotImplementedError(f"{special}")
 
     @comm_handler
-    def update_syspath(self, path_dict, new_path_dict):
+    def update_syspath(self, new_path, prioritize):
         """
         Update the PYTHONPATH of the kernel.
 
-        `path_dict` and `new_path_dict` have the paths as keys and the state
-        as values. The state is `True` for active and `False` for inactive.
+        Parameters
+        ----------
+        new_path: list of str
+            List of PYTHONPATH paths.
+        prioritize: bool
+            Whether to place PYTHONPATH paths at the front (True) or
+            back (False) of sys.path.
 
-        `path_dict` corresponds to the previous state of the PYTHONPATH.
-        `new_path_dict` corresponds to the new state of the PYTHONPATH.
+        Notes
+        -----
+        A copy of sys.path is made at instantiation, which should be clean,
+        so we can just prepend/append to the copy without having to explicitly
+        remove old user paths. PYTHONPATH can just be overwritten.
         """
-        # Remove old paths
-        for path in path_dict:
-            while path in sys.path:
-                sys.path.remove(path)
+        if new_path is not None:
+            # Overwrite PYTHONPATH
+            os.environ.update({'PYTHONPATH': os.pathsep.join(new_path)})
 
-        # Add new paths
-        pypath = [path for path, active in new_path_dict.items() if active]
-        if pypath:
-            sys.path.extend(pypath)
-            os.environ.update({'PYTHONPATH': os.pathsep.join(pypath)})
+            # Add new paths to original sys.path
+            if prioritize:
+                sys.path[:] = new_path + self._sys_path
+
+                # Ensure current directory is always first to imitate Python
+                # standard behavior
+                if '' in sys.path:
+                    sys.path.remove('')
+                    sys.path.insert(0, '')
+            else:
+                sys.path[:] = self._sys_path + new_path
         else:
+            # Restore original sys.path and remove PYTHONPATH
+            sys.path[:] = self._sys_path
             os.environ.pop('PYTHONPATH', None)
 
     @comm_handler
@@ -800,7 +861,9 @@ class SpyderKernel(IPythonKernel):
         if not self.pythonenv_info:
             path = sys.executable.replace("pythonw.exe", "python.exe")
 
-            if is_conda_env(pyexec=path):
+            if is_pixi_env(path):
+                env_type = PythonEnvType.Pixi
+            elif is_conda_env(pyexec=path):
                 env_type = PythonEnvType.Conda
             elif is_pyenv_env(path):
                 env_type = PythonEnvType.PyEnv
@@ -822,8 +885,19 @@ class SpyderKernel(IPythonKernel):
 
         return self.pythonenv_info
 
-    # -- Private API ---------------------------------------------------
-    # --- For the Variable Explorer
+    # ---- Private API
+    # -------------------------------------------------------------------------
+    # ---- General
+    def _load_config_methods(self):
+        """Load kernel config methods"""
+        self._config_methods = {}
+        for instance in [self, self.shell]:
+            for method_name in instance.__class__.__dict__:
+                method = getattr(instance, method_name)
+                if hasattr(method, '_is_kernel_config'):
+                    self._config_methods[method._is_kernel_config] = method
+
+    # ---- For the Variable Explorer
     def _get_len(self, var):
         """Return sequence length"""
         try:
@@ -907,7 +981,7 @@ class SpyderKernel(IPythonKernel):
         except:
             return None
 
-    # --- For the Help plugin
+    # ---- For the Help plugin
     def _eval(self, text):
         """
         Evaluate text and return (obj, valid)
@@ -922,7 +996,7 @@ class SpyderKernel(IPythonKernel):
         except:
             return None, False
 
-    # --- For Matplotlib
+    # ---- For Matplotlib
     def _set_mpl_backend(self, backend, pylab=False):
         """
         Set a backend for Matplotlib.
@@ -1081,7 +1155,8 @@ class SpyderKernel(IPythonKernel):
         except Exception:
             pass
 
-    # --- Others
+    # ---- Others
+    @kernel_config("autoreload_magic")
     def _autoreload_magic(self, enable):
         """Load %autoreload magic."""
         try:
@@ -1094,8 +1169,12 @@ class SpyderKernel(IPythonKernel):
         except Exception:
             pass
 
-    def _load_wurlitzer(self):
+    @kernel_config("wurlitzer")
+    def _load_wurlitzer(self, enable=True):
         """Load wurlitzer extension."""
+        if not enable:
+            return
+
         # Wurlitzer has no effect on Windows
         if not os.name == 'nt':
             # Enclose this in a try/except because if it fails the

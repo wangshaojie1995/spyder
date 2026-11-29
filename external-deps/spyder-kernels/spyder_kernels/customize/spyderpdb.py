@@ -7,17 +7,20 @@
 
 """Spyder debugger."""
 
+from __future__ import annotations
+
 import ast
 import bdb
 import builtins
 from contextlib import contextmanager
+from collections import namedtuple
+from functools import lru_cache
 import logging
 import os
 import sys
 import traceback
 import threading
-from collections import namedtuple
-from functools import lru_cache
+import typing
 
 from IPython.core.autocall import ZMQExitAutocall
 from IPython.core.debugger import Pdb as ipyPdb
@@ -27,8 +30,14 @@ import spyder_kernels
 from spyder_kernels.comms.commbase import stacksummary_to_json
 from spyder_kernels.comms.frontendcomm import CommError, frontend_request
 from spyder_kernels.customize.utils import (
-    path_is_library, capture_last_Expr, exec_encapsulate_locals
+    path_is_library,
+    capture_last_Expr,
+    exec_encapsulate_locals,
 )
+
+
+if typing.TYPE_CHECKING:
+    from spyder_kernels.console.shell import SpyderShell
 
 
 logger = logging.getLogger(__name__)
@@ -72,10 +81,10 @@ class SpyderPdb(ipyPdb):
      - Add completion to non-command code.
     """
 
-    def __init__(self, completekey='tab', stdin=None, stdout=None,
-                 skip=None, nosigint=False):
+    def __init__(self, *args, **kwargs):
         """Init Pdb."""
-        self.curframe_locals = None
+        if sys.version_info[:2] <= (3, 12):
+            self.curframe_locals = None
         # Only set to true when calling debugfile
         self.continue_if_has_breakpoints = False
         self.pdb_ignore_lib = False
@@ -85,13 +94,14 @@ class SpyderPdb(ipyPdb):
         self._exclamation_warning_printed = False
         self.pdb_stop_first_line = True
         self._disable_next_stack_entry = False
-        super(SpyderPdb, self).__init__()
+        self.shell: SpyderShell | None = None
+
+        super().__init__()
 
         # content of tuple: (filename, line number)
         self._previous_step = None
 
-        # Don't report hidden frames for IPython 7.24+. This attribute
-        # has no effect in previous versions.
+        # Don't report hidden frames
         self.report_skipped = False
 
         # Keep track of remote filename
@@ -149,7 +159,10 @@ class SpyderPdb(ipyPdb):
             if cmd == "debug":
                 return self.do_debug(arg)
 
-        local_ns = self.curframe_locals
+        if sys.version_info[:2] >= (3, 13):
+            local_ns = self.curframe.f_locals
+        else:
+            local_ns = self.curframe_locals
         global_ns = self.curframe.f_globals
 
         if self.pdb_use_exclamation_mark:
@@ -248,11 +261,6 @@ class SpyderPdb(ipyPdb):
         self.message("\nProgram interrupted. (Use 'cont' to resume).")
         self.set_step()
 
-    def set_trace(self, frame=None):
-        """Register that debugger is tracing."""
-        self.shell.add_pdb_session(self)
-        super(SpyderPdb, self).set_trace(frame)
-
     def set_quit(self):
         """Register that debugger is not tracing."""
         self.shell.remove_pdb_session(self)
@@ -281,6 +289,7 @@ class SpyderPdb(ipyPdb):
         if self.stopframe == self.botframe and self.stoplineno == -1:
             return False
         if self.continue_if_has_breakpoints and self.should_continue(frame):
+            self._wait_for_mainpyfile = False
             self.set_continue()
             return False
         if (
@@ -351,16 +360,16 @@ class SpyderPdb(ipyPdb):
     do_bt = do_where
 
     # --- Method defined by us to respond to ipython complete protocol
-    def do_complete(self, code, cursor_pos):
+    async def do_complete(self, code, cursor_pos):
         """
         Respond to a complete request.
         """
         if self.pdb_use_exclamation_mark:
-            return self._complete_exclamation(code, cursor_pos)
+            return await self._complete_exclamation(code, cursor_pos)
         else:
-            return self._complete_default(code, cursor_pos)
+            return await self._complete_default(code, cursor_pos)
 
-    def _complete_default(self, code, cursor_pos):
+    async def _complete_default(self, code, cursor_pos):
         """
         Respond to a complete request if not pdb_use_exclamation_mark.
         """
@@ -415,14 +424,24 @@ class SpyderPdb(ipyPdb):
         if ipython_do_complete:
             # Make complete call with current frame
             if self.curframe:
-                if self.curframe_locals:
-                    Frame = namedtuple("Frame", ["f_locals", "f_globals"])
-                    frame = Frame(self.curframe_locals,
-                                  self.curframe.f_globals)
+                if sys.version_info[:2] >= (3, 13):
+                    if self.curframe.f_locals:
+                        Frame = namedtuple("Frame", ["f_locals", "f_globals"])
+                        frame = Frame(
+                            self.curframe.f_locals, self.curframe.f_globals
+                        )
+                    else:
+                        frame = self.curframe
                 else:
-                    frame = self.curframe
+                    if self.curframe_locals:
+                        Frame = namedtuple("Frame", ["f_locals", "f_globals"])
+                        frame = Frame(
+                            self.curframe_locals, self.curframe.f_globals
+                        )
+                    else:
+                        frame = self.curframe
                 self.shell.set_completer_frame(frame)
-            result = self.shell.kernel._do_complete(code, cursor_pos)
+            result = await self.shell.kernel._do_complete(code, cursor_pos)
             # Reset frame
             self.shell.set_completer_frame()
             # If there is no Pdb results to merge, return the result
@@ -450,7 +469,7 @@ class SpyderPdb(ipyPdb):
                 'metadata': {},
                 'status': 'ok'}
 
-    def _complete_exclamation(self, code, cursor_pos):
+    async def _complete_exclamation(self, code, cursor_pos):
         """
         Respond to a complete request if pdb_use_exclamation_mark.
         """
@@ -529,7 +548,7 @@ class SpyderPdb(ipyPdb):
             else:
                 frame = self.curframe
             self.shell.set_completer_frame(frame)
-        result = self.shell.kernel._do_complete(code, cursor_pos)
+        result = await self.shell.kernel._do_complete(code, cursor_pos)
         # Reset frame
         self.shell.set_completer_frame()
         return result
@@ -687,7 +706,12 @@ class SpyderPdb(ipyPdb):
         stop = None
         while not stop:
             if self.cmdqueue:
-                line = self.cmdqueue.pop(0)
+                # Anything available in cmdqueue is a Pdb command, so we need
+                # to process it as such.
+                # Fixes spyder-ide/spyder#22500
+                line = (
+                    "!" if self.pdb_use_exclamation_mark else ""
+                ) + self.cmdqueue.pop(0)
             else:
                 try:
                     line = self.cmd_input(self.prompt)

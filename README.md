@@ -51,8 +51,8 @@ and [Quansight](https://www.quansight.com).
 There are numerous [ways you can help](
 https://github.com/spyder-ide/spyder/wiki/Contributing-to-Spyder), many of
 which don't require any programming. If you'd like to make a [donation](
-https://opencollective.com/spyder/donate) to help fund further improvements,
-we're on [OpenCollective](https://opencollective.com/spyder).
+https://www.spyder-ide.org/donate) to help fund further improvements,
+we'd really appreciate it.
 
 Thanks for all you do to make the Spyder project thrive! [More details](
 https://github.com/spyder-ide/spyder/wiki/Current-Funding-and-Development-Status)
@@ -71,7 +71,7 @@ interactive execution, deep inspection, and beautiful visualization
 capabilities of a scientific package.
 
 Beyond its many built-in features, its abilities can be extended even further
-via its plugin system and API. Furthermore, Spyder can also be used as a PyQt5
+via its plugin system and API. Furthermore, Spyder can also be used as a PyQt6
 extension library, allowing you to build upon its functionality and embed
 its components, such as the interactive console, in your own software.
 
@@ -208,8 +208,8 @@ a Python version equal or greater than 3.8.
 
 The basic dependencies to run Spyder are:
 
-* **Python** 3.8+: The core language Spyder is written in and for.
-* **PyQt5** 5.15+: Python bindings for Qt, used for Spyder's GUI.
+* **Python** 3.11+: The core language Spyder is written in and for.
+* **PyQt6** 6.9+: Python bindings for Qt, used for Spyder's GUI.
 
 The rest our dependencies (both required and optional) are declared in
 [this file](https://github.com/spyder-ide/spyder/blob/master/spyder/dependencies.py).

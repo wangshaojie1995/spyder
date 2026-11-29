@@ -21,6 +21,7 @@ from spyder.api.plugin_registration.decorators import (
     on_plugin_available, on_plugin_teardown)
 from spyder.api.translations import _
 from spyder.config.base import get_conf_path
+from spyder.plugins.application.api import ApplicationActions
 from spyder.plugins.help.confpage import HelpConfigPage
 from spyder.plugins.help.widgets import HelpWidget
 
@@ -35,8 +36,14 @@ class Help(SpyderDockablePlugin):
     Docstrings viewer widget.
     """
     NAME = 'help'
-    REQUIRES = [Plugins.Preferences, Plugins.Console, Plugins.Editor]
-    OPTIONAL = [Plugins.IPythonConsole, Plugins.Shortcuts, Plugins.MainMenu]
+    REQUIRES = [
+        Plugins.Application,
+        Plugins.Console,
+        Plugins.MainMenu,
+        Plugins.Preferences,
+        Plugins.Shortcuts,
+    ]
+    OPTIONAL = [Plugins.Editor, Plugins.IPythonConsole]
     TABIFY = Plugins.VariableExplorer
     WIDGET_CLASS = HelpWidget
     CONF_SECTION = NAME
@@ -45,6 +52,7 @@ class Help(SpyderDockablePlugin):
     LOG_PATH = get_conf_path(CONF_SECTION)
     DISABLE_ACTIONS_WHEN_HIDDEN = False
     REQUIRE_WEB_WIDGETS = True
+    CAN_HANDLE_SEARCH_ACTIONS = True
 
     # Signals
     sig_focus_changed = Signal()  # TODO: What triggers this?
@@ -84,10 +92,20 @@ class Help(SpyderDockablePlugin):
 
         self.tutorial_action = self.create_action(
             HelpActions.ShowSpyderTutorialAction,
-            text=_("Spyder tutorial"),
+            text=_("Built-in tutorial"),
             triggered=self.show_tutorial,
             register_shortcut=False,
         )
+
+    @on_plugin_available(plugin=Plugins.Application)
+    def on_application_available(self):
+        # Setup Search actions
+        self._enable_search_action(ApplicationActions.FindText, True)
+        self._enable_search_action(ApplicationActions.FindNext, True)
+        self._enable_search_action(ApplicationActions.FindPrevious, True)
+        # Replace action is set disabled since the `FindReplace` widget created
+        # by the main widget has `enable_replace=False`
+        self._enable_search_action(ApplicationActions.ReplaceText, False)
 
     @on_plugin_available(plugin=Plugins.Console)
     def on_console_available(self):
@@ -187,8 +205,37 @@ class Help(SpyderDockablePlugin):
         widget.set_rich_text_font(app_font, font)
         widget.set_plain_text_color_scheme(color_scheme)
 
+    def on_mainwindow_visible(self):
+        widget = self.get_widget()
+
+        # Show intro message
+        widget.show_intro_message()
+
+        # Make sure the Console source is always visible at startup
+        widget.switch_to_console_source()
+
+        # Hide this widget because it's not needed when Console is the source
+        widget.get_main_toolbar().action_for_widget(
+            widget.object_edit
+        ).setVisible(False)
+
     def on_close(self, cancelable=False):
         self.save_history()
+
+        # Disable these options so no UI changes are triggered when closing the
+        # app
+        for option in ["show_source", "rich_mode", "plain_mode"]:
+            self.disable_conf(option)
+
+        # Don't leave show_source on True because next session an error will be
+        # raised due to that.
+        self.set_conf("show_source", False)
+
+        # Set rich_mode to True so the intro message is always shown at startup
+        # in the next session
+        self.set_conf("rich_mode", True)
+        self.set_conf("plain_mode", False)
+
         return True
 
     def apply_conf(self, options_set, notify=False):
@@ -212,7 +259,8 @@ class Help(SpyderDockablePlugin):
                 menu_id=ApplicationMenus.Help,
                 section=HelpMenuSections.Documentation,
                 before=shortcuts_summary_action,
-                before_section=HelpMenuSections.Support)
+                before_section=HelpMenuSections.ExternalDocumentation,
+            )
 
     def _remove_menus(self):
         from spyder.plugins.mainmenu.api import ApplicationMenus
@@ -220,6 +268,12 @@ class Help(SpyderDockablePlugin):
         mainmenu.remove_item_from_application_menu(
             HelpActions.ShowSpyderTutorialAction,
             menu_id=ApplicationMenus.Help)
+
+    def _enable_search_action(self, action_name: str, enabled: bool) -> None:
+        """Enable or disable search action for this plugin."""
+        application = self.get_plugin(Plugins.Application, error=False)
+        if application:
+            application.enable_search_action(action_name, enabled, self.NAME)
 
     # --- Public API
     # ------------------------------------------------------------------------
@@ -359,3 +413,14 @@ class Help(SpyderDockablePlugin):
             help_data,
             force_refresh=force_refresh,
         )
+
+    def find(self) -> None:
+        find_widget = self.get_widget().find_widget
+        find_widget.show()
+        find_widget.search_text.setFocus()
+
+    def find_next(self) -> None:
+        self.get_widget().find_widget.find_next()
+
+    def find_previous(self) -> None:
+        self.get_widget().find_widget.find_previous()

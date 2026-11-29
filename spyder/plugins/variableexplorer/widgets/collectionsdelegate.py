@@ -8,10 +8,14 @@
 # -----------------------------------------------------------------------------
 
 # Standard library imports
+import ast
 import copy
 import datetime
 import functools
+import math
 import operator
+import sys
+import traceback
 from typing import Any, Callable, Optional
 
 # Third party imports
@@ -27,7 +31,6 @@ from qtpy.QtCore import (
     Qt,
     Signal,
 )
-from qtpy.QtGui import QMouseEvent
 from qtpy.QtWidgets import (
     QAbstractItemDelegate,
     QApplication,
@@ -40,28 +43,42 @@ from qtpy.QtWidgets import (
     QStyleOptionButton,
     QTableView,
 )
+from spyder_kernels.comms.commbase import CommsErrorWrapper
 from spyder_kernels.utils.lazymodules import (
     FakeObject, numpy as np, pandas as pd, PIL)
 from spyder_kernels.utils.nsview import (display_to_value, is_editable_type,
                                          is_known_type)
 
 # Local imports
+from spyder.api.config.mixins import SpyderConfigurationAccessor
 from spyder.api.fonts import SpyderFontsMixin, SpyderFontType
-from spyder.config.base import _, is_conda_based_app
-from spyder.py3compat import is_binary_string, is_text_string, to_text_string
+from spyder.api.translations import _
+from spyder.config.base import running_under_pytest
 from spyder.plugins.variableexplorer.widgets.arrayeditor import ArrayEditor
 from spyder.plugins.variableexplorer.widgets.dataframeeditor import (
     DataFrameEditor)
 from spyder.plugins.variableexplorer.widgets.texteditor import TextEditor
 from spyder.utils.icon_manager import ima
+from spyder.widgets.helperwidgets import MessageCheckBox
 
 
 LARGE_COLLECTION = 1e5
-LARGE_ARRAY = 5e6
+LARGE_ARRAY = 5e7
 SELECT_ROW_BUTTON_SIZE = 22
 
+# The maximum length of the text in a QLineEdit is 32_767, so do not allow
+# the user to edit an `int` with more than 32_767 digits
+MAX_INT_DIGITS_FOR_EDITING = 32_767
+MAX_INT_BIT_LENGTH_FOR_EDITING = (
+    int(MAX_INT_DIGITS_FOR_EDITING * math.log(10) / math.log(2))
+)
 
-class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
+
+class CollectionsDelegate(
+    SpyderConfigurationAccessor,
+    SpyderFontsMixin,
+    QItemDelegate,
+):
     """CollectionsEditor Item Delegate"""
     sig_free_memory_requested = Signal()
     sig_editor_creation_started = Signal()
@@ -74,9 +91,18 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
         data_function: Optional[Callable[[], Any]] = None
     ):
         QItemDelegate.__init__(self, parent)
+        SpyderFontsMixin.__init__(self)
+
         self.namespacebrowser = namespacebrowser
         self.data_function = data_function
         self._editors = {}  # keep references on opened editors
+
+        try:
+            if sys.get_int_max_str_digits() < MAX_INT_DIGITS_FOR_EDITING:
+                sys.set_int_max_str_digits(MAX_INT_DIGITS_FOR_EDITING)
+        except AttributeError:
+            # There was no limit in Python 3.10 and earlier
+            pass
 
     def get_value(self, index):
         if index.isValid():
@@ -153,7 +179,7 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
             # the ones we're looking for above
             try:
                 # From https://blender.stackexchange.com/a/131849
-                shape = [int(s) for s in val_size.strip("()").split(",") if s]
+                shape = ast.literal_eval(val_size)
                 size = functools.reduce(operator.mul, shape)
                 if size > LARGE_ARRAY:
                     return True
@@ -164,7 +190,6 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
 
     def createEditor(self, parent, option, index, object_explorer=False):
         """Overriding method createEditor"""
-        val_type = index.sibling(index.row(), 1).data()
         self.sig_editor_creation_started.emit()
         if index.column() < 3:
             return None
@@ -181,45 +206,13 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
             value = self.get_value(index)
             if value is None:
                 return None
-        except ImportError as msg:
+        except Exception as exception:
             self.sig_editor_shown.emit()
-            module = str(msg).split("'")[1]
-            if module in ['pandas', 'numpy']:
-                if module == 'numpy':
-                    val_type = 'array'
-                else:
-                    val_type = 'dataframe or series'
-                message = _("Spyder is unable to show the {val_type} object "
-                            "you're trying to view because <tt>{module}</tt> "
-                            "is missing. Please install that package in your "
-                            "Spyder environment to fix this problem.")
-                QMessageBox.critical(
-                    self.parent(), _("Error"),
-                    message.format(val_type=val_type, module=module))
-                return
-            else:
-                if is_conda_based_app():
-                    message = _("Spyder is unable to show the variable you're"
-                                " trying to view because the module "
-                                "<tt>{module}</tt> is not supported "
-                                "by Spyder's standalone application.<br>")
-                else:
-                    message = _("Spyder is unable to show the variable you're"
-                                " trying to view because the module "
-                                "<tt>{module}</tt> is not found in your "
-                                "Spyder environment. Please install this "
-                                "package in this environment.<br>")
-                QMessageBox.critical(self.parent(), _("Error"),
-                                     message.format(module=module))
-                return
-        except Exception as msg:
-            self.sig_editor_shown.emit()
-            QMessageBox.critical(
-                self.parent(), _("Error"),
-                _("Spyder was unable to retrieve the value of "
-                  "this variable from the console.<br><br>"
-                  "The error message was:<br>"
-                  "%s") % to_text_string(msg))
+            msg = _(
+                "Spyder was unable to retrieve the value of this variable "
+                "from the console."
+            )
+            self.show_error(exception, msg)
             return
 
         key = index.model().get_key(index)
@@ -233,15 +226,26 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
             self.sig_editor_shown.emit()
             return None
         # CollectionsEditor for a list, tuple, dict, etc.
-        elif isinstance(value, (list, set, tuple, dict)) and not object_explorer:
+        elif (
+            isinstance(value, (list, set, frozenset, tuple, dict))
+            and not object_explorer
+        ):
             from spyder.widgets.collectionseditor import CollectionsEditor
             editor = CollectionsEditor(
                 parent=parent,
                 namespacebrowser=self.namespacebrowser,
                 data_function=self.make_data_function(index)
             )
-            editor.setup(value, key, icon=self.parent().windowIcon(),
-                         readonly=readonly)
+            editor.setup(
+                value,
+                key,
+                icon=self.parent().windowIcon(),
+                readonly=readonly,
+                from_variable_explorer=True
+            )
+            editor.sig_close_all_editors_requested.connect(
+                self.close_all_editors
+            )
             self.create_dialog(editor, dict(model=index.model(), editor=editor,
                                             key=key, readonly=readonly))
             return None
@@ -254,7 +258,15 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
                 parent=parent,
                 data_function=self.make_data_function(index)
             )
-            if not editor.setup_and_check(value, title=key, readonly=readonly):
+            editor.sig_close_all_editors_requested.connect(
+                self.close_all_editors
+            )
+            if not editor.setup_and_check(
+                value,
+                title=key,
+                readonly=readonly,
+                from_variable_explorer=True
+            ):
                 self.sig_editor_shown.emit()
                 return
             self.create_dialog(editor, dict(model=index.model(), editor=editor,
@@ -282,13 +294,30 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
         # DataFrameEditor for a pandas dataframe, series or index
         elif (isinstance(value, (pd.DataFrame, pd.Index, pd.Series))
                 and pd.DataFrame is not FakeObject and not object_explorer):
+            try:
+                source_index = index.model().mapToSource(index)
+            except AttributeError:
+                # index.model() is not a QSortFilterProxyModel
+                source_index = index
+
+            type_of_value = source_index.model().row_type(source_index.row())
+            if type_of_value in ['Polars DataFrame', 'Polars Series']:
+                readonly = True
+
             # We need to leave this import here for tests to pass.
             from .dataframeeditor import DataFrameEditor
             editor = DataFrameEditor(
                 parent=parent,
-                data_function=self.make_data_function(index)
+                namespacebrowser=self.namespacebrowser,
+                data_function=self.make_data_function(index),
+                readonly=readonly
             )
-            if not editor.setup_and_check(value, title=key):
+            editor.sig_close_all_editors_requested.connect(
+                self.close_all_editors
+            )
+            if not editor.setup_and_check(
+                value, title=key, from_variable_explorer=True
+            ):
                 self.sig_editor_shown.emit()
                 return
             self.create_dialog(editor, dict(model=index.model(), editor=editor,
@@ -301,14 +330,15 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
                 return None
             else:
                 if isinstance(value, datetime.datetime):
-                    editor = QDateTimeEdit(value, parent=parent)
-                    # Needed to handle NaT values
+                    # Needed to handle NaT values, whose conversion also
+                    # crashes the QDateTimeEdit constructor on PySide6.
                     # See spyder-ide/spyder#8329
                     try:
                         value.time()
                     except ValueError:
                         self.sig_editor_shown.emit()
                         return None
+                    editor = QDateTimeEdit(value, parent=parent)
                 else:
                     editor = QDateEdit(value, parent=parent)
                 editor.setCalendarPopup(True)
@@ -318,19 +348,50 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
                 self.sig_editor_shown.emit()
                 return editor
         # TextEditor for a long string
-        elif is_text_string(value) and len(value) > 40 and not object_explorer:
+        elif (
+            isinstance(value, (str, bytes))
+            and len(value) > 40
+            and not object_explorer
+        ):
             te = TextEditor(None, parent=parent)
             if te.setup_and_check(value):
-                editor = TextEditor(value, key,
-                                    readonly=readonly, parent=parent)
-                self.create_dialog(editor, dict(model=index.model(),
-                                                editor=editor, key=key,
-                                                readonly=readonly))
+                editor = TextEditor(
+                    value,
+                    key,
+                    readonly=True if isinstance(value, bytes) else readonly,
+                    parent=parent,
+                )
+                self.create_dialog(
+                    editor,
+                    dict(
+                        model=index.model(),
+                        editor=editor,
+                        key=key,
+                        readonly=(
+                            True if isinstance(value, bytes) else readonly
+                        ),
+                    ),
+                )
+            else:
+                self.sig_editor_shown.emit()
+
             return None
         # QLineEdit for an individual value (int, float, short string, etc)
         elif is_editable_type(value) and not object_explorer:
             if readonly:
                 self.sig_editor_shown.emit()
+                return None
+            elif (
+                isinstance(value, int)
+                and value.bit_length() >= MAX_INT_BIT_LENGTH_FOR_EDITING
+            ):
+                self.sig_editor_shown.emit()
+                msg_box = QMessageBox(self.parent())
+                msg_box.critical(
+                    self.parent(),
+                    _("Error"),
+                    _("The value of this variable is too large to be edited.")
+                )
                 return None
             else:
                 editor = QLineEdit(parent=parent)
@@ -347,19 +408,73 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
                 return editor
         # ObjectExplorer for an arbitrary Python object
         else:
-            from spyder.plugins.variableexplorer.widgets.objectexplorer \
-                import ObjectExplorer
+            # Don't show the object explorer for short bytes because it's not
+            # really necessary
+            if isinstance(value, bytes):
+                self.sig_editor_shown.emit()
+                return None
+
+            from spyder.plugins.variableexplorer.widgets.objectexplorer import (
+                ObjectExplorer,
+            )
+
             editor = ObjectExplorer(
                 value,
                 name=key,
                 parent=parent,
                 namespacebrowser=self.namespacebrowser,
                 data_function=self.make_data_function(index),
-                readonly=readonly)
+                readonly=readonly,
+            )
+            editor.sig_close_all_editors_requested.connect(self.close_all_editors)
             self.create_dialog(editor, dict(model=index.model(),
                                             editor=editor,
                                             key=key, readonly=readonly))
             return None
+
+    def show_error(self, exception: Exception, msg: str) -> None:
+        """
+        Show error dialog box.
+
+        This function is called when an error occurs while getting or setting
+        a variable in the console. The dialog box has a "Show details" button,
+        which shows the exception traceback. If an exception raised in the
+        kernel is the cause, then also show that.
+
+        Parameters
+        ----------
+        exception : Exception
+            The error that occurred.
+        msg : str
+            Message informing the user of what Spyder was doing when the
+            error occurred.
+        """
+        the_problem_is = _('The problem is:')
+        contents = f'{msg}<br><br>{the_problem_is}<br>{exception}'
+        details = ''.join(traceback.format_exception(exception))
+
+        while exception:
+            if (
+                exception.args
+                and isinstance(exception.args[0], CommsErrorWrapper)
+            ):
+                wrapper = exception.args[0]
+                details += '\n'
+                details += _('The following kernel error is associated:')
+                details += '\n'
+                details += ''.join(traceback.format_list(wrapper.tb))
+                details += ''.join(
+                    traceback.format_exception_only(wrapper.error)
+                )
+            exception = exception.__context__
+
+        msg_box = QMessageBox(self.parent())
+        msg_box.setTextFormat(Qt.RichText)  # Needed to enable links
+        msg_box.setText(contents)
+        msg_box.setDetailedText(details)
+        msg_box.setWindowTitle(_('Error'))
+        msg_box.setIcon(QMessageBox.Critical)
+        msg_box.exec_()
 
     def create_dialog(self, editor, data):
         self._editors[id(editor)] = data
@@ -376,7 +491,16 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
             index = data['model'].get_index_from_key(data['key'])
             value = data['editor'].get_value()
             conv_func = data.get('conv', lambda v: v)
-            self.set_value(index, conv_func(value))
+
+            try:
+                self.set_value(index, conv_func(value))
+            except Exception as exception:
+                msg = _(
+                    "Spyder was unable to set this variable in the console "
+                    "to the new value."
+                )
+                self.show_error(exception, msg)
+
         # This is needed to avoid the problem reported on
         # spyder-ide/spyder#8557.
         try:
@@ -401,6 +525,49 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
         except RuntimeError:
             pass
 
+    def close_all_editors(self):
+        """Close all opened non-modal editor dialogs."""
+        ask_close_all_editors = self.get_conf(
+            "ask_close_all_editors", section="variable_explorer"
+        )
+        close_all = True
+
+        if ask_close_all_editors and not running_under_pytest():
+            message = MessageCheckBox(
+                icon=QMessageBox.Question, parent=self.parent()
+            )
+            message.set_checkbox_text(_("Don't ask again"))
+            message.set_checked(False)
+            message.set_check_visible(True)
+            message.setText(_("Are you sure you want to close all viewers?"))
+            message.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+
+            result = message.exec_()
+            check = message.is_checked()
+            if check:
+                self.set_conf(
+                    "ask_close_all_editors",
+                    not check,
+                    section="variable_explorer",
+                )
+
+            close_all = result == QMessageBox.Yes
+
+        if not close_all:
+            return
+
+        for editor_id, data in list(self._editors.items()):
+            editor = data.get('editor')
+            if editor is None:
+                self._editors.pop(editor_id, None)
+                continue
+            try:
+                editor.reject()
+            except RuntimeError:
+                pass
+            finally:
+                self._editors.pop(editor_id, None)
+
     def commitAndCloseEditor(self):
         """Overriding method commitAndCloseEditor"""
         editor = self.sender()
@@ -419,12 +586,7 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
         """
         value = self.get_value(index)
         if isinstance(editor, QLineEdit):
-            if is_binary_string(value):
-                try:
-                    value = to_text_string(value, 'utf8')
-                except Exception:
-                    pass
-            if not is_text_string(value):
+            if not isinstance(value, str):
                 value = repr(value)
             editor.setText(value)
         elif isinstance(editor, QDateEdit):
@@ -491,8 +653,7 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
             height = table_view.rowHeight(row)
             editor.setGeometry(x0, y0, width, height)
         else:
-            super(CollectionsDelegate, self).updateEditorGeometry(
-                editor, option, index)
+            super().updateEditorGeometry(editor, option, index)
 
     def paint(self, painter, option, index):
         """Actions to take when painting a cell."""
@@ -544,8 +705,8 @@ class CollectionsDelegate(QItemDelegate, SpyderFontsMixin):
         """Actions to take when interacting with a cell."""
         if event.type() == QEvent.MouseButtonRelease and index.column() == 3:
             # Getting the position of the mouse click
-            click_x = QMouseEvent(event).x()
-            click_y = QMouseEvent(event).y()
+            click_x = event.x()
+            click_y = event.y()
 
             # Getting the cell's rectangle
             rect = option.rect
@@ -666,12 +827,18 @@ class ToggleColumnDelegate(CollectionsDelegate):
             if value is None:
                 return None
         except Exception as msg:
-            QMessageBox.critical(
-                self.parent(), _("Error"),
-                _("Spyder was unable to retrieve the value of "
-                  "this variable from the console.<br><br>"
-                  "The error message was:<br>"
-                  "<i>%s</i>") % to_text_string(msg))
+            msg_box = QMessageBox(self.parent())
+            msg_box.setTextFormat(Qt.RichText)  # Needed to enable links
+            msg_box.critical(
+                self.parent(),
+                _("Error"),
+                _(
+                    "Spyder was unable to retrieve the value of this variable "
+                    "from the console.<br><br>"
+                    "The problem is:<br>"
+                    "<i>%s</i>"
+                ) % str(msg)
+            )
             return
         self.current_index = index
 
@@ -680,7 +847,7 @@ class ToggleColumnDelegate(CollectionsDelegate):
                     or not is_known_type(value))
 
         # CollectionsEditor for a list, tuple, dict, etc.
-        if isinstance(value, (list, set, tuple, dict)):
+        if isinstance(value, (list, set, frozenset, tuple, dict)):
             from spyder.widgets.collectionseditor import CollectionsEditor
             editor = CollectionsEditor(
                 parent=parent,
@@ -688,7 +855,10 @@ class ToggleColumnDelegate(CollectionsDelegate):
                 data_function=self.make_data_function(index)
             )
             editor.setup(value, key, icon=self.parent().windowIcon(),
-                         readonly=readonly)
+                         readonly=readonly, from_variable_explorer=True)
+            editor.sig_close_all_editors_requested.connect(
+                self.close_all_editors
+            )
             self.create_dialog(editor, dict(model=index.model(), editor=editor,
                                             key=key, readonly=readonly))
             return None
@@ -721,6 +891,7 @@ class ToggleColumnDelegate(CollectionsDelegate):
                 and pd.DataFrame is not FakeObject):
             editor = DataFrameEditor(
                 parent=parent,
+                namespacebrowser=self.namespacebrowser,
                 data_function=self.make_data_function(index)
             )
             if not editor.setup_and_check(value, title=key):
@@ -743,14 +914,26 @@ class ToggleColumnDelegate(CollectionsDelegate):
                 )
                 return editor
         # TextEditor for a long string
-        elif is_text_string(value) and len(value) > 40:
+        elif isinstance(value, (str, bytes)) and len(value) > 40:
             te = TextEditor(None, parent=parent)
             if te.setup_and_check(value):
-                editor = TextEditor(value, key,
-                                    readonly=readonly, parent=parent)
-                self.create_dialog(editor, dict(model=index.model(),
-                                                editor=editor, key=key,
-                                                readonly=readonly))
+                editor = TextEditor(
+                    value,
+                    key,
+                    readonly=True if isinstance(value, bytes) else readonly,
+                    parent=parent,
+                )
+                self.create_dialog(
+                    editor,
+                    dict(
+                        model=index.model(),
+                        editor=editor,
+                        key=key,
+                        readonly=(
+                            True if isinstance(value, bytes) else readonly
+                        ),
+                    ),
+                )
             return None
         # QLineEdit for an individual value (int, float, short string, etc)
         elif is_editable_type(value):
@@ -792,4 +975,4 @@ class ToggleColumnDelegate(CollectionsDelegate):
     def editor_rejected(self, editor_id):
         """Actions to do when the editor was rejected."""
         self.restore_object()
-        super(ToggleColumnDelegate, self).editor_rejected(editor_id)
+        super().editor_rejected(editor_id)

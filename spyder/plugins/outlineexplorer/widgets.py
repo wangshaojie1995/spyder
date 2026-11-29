@@ -14,6 +14,7 @@ import uuid
 
 # Third party imports
 from intervaltree import IntervalTree
+from lsprotocol import types as lsp
 from packaging.version import parse
 from qtpy import PYSIDE2, PYSIDE_VERSION
 from qtpy.QtCore import Qt, QTimer, Signal, Slot
@@ -21,11 +22,22 @@ from qtpy.QtWidgets import QTreeWidgetItem, QTreeWidgetItemIterator
 
 # Local imports
 from spyder.api.config.decorators import on_conf_change
-from spyder.config.base import _
+from spyder.api.translations import _
 from spyder.utils.icon_manager import ima
-from spyder.plugins.completion.api import SymbolKind, SYMBOL_KIND_ICON
+from spyder.plugins.completion.api import (
+    SpyderSymbolKind,
+    SYMBOL_KIND_ICON,
+)
 from spyder.utils.qthelpers import set_item_user_text
 from spyder.widgets.onecolumntree import OneColumnTree
+
+
+def _symbol_range(symbol):
+    """Return the lsp.Range of a DocumentSymbol or SymbolInformation."""
+    if isinstance(symbol, lsp.SymbolInformation):
+        return symbol.location.range
+
+    return symbol.range
 
 
 # For logging
@@ -35,34 +47,34 @@ logger = logging.getLogger(__name__)
 # ---- Constants
 # -----------------------------------------------------------------------------
 SYMBOL_NAME_MAP = {
-    SymbolKind.FILE: _('File'),
-    SymbolKind.MODULE: _('Module'),
-    SymbolKind.NAMESPACE: _('Namespace'),
-    SymbolKind.PACKAGE: _('Package'),
-    SymbolKind.CLASS: _('Class'),
-    SymbolKind.METHOD: _('Method'),
-    SymbolKind.PROPERTY: _('Property'),
-    SymbolKind.FIELD: _('Attribute'),
-    SymbolKind.CONSTRUCTOR: _('constructor'),
-    SymbolKind.ENUM: _('Enum'),
-    SymbolKind.INTERFACE: _('Interface'),
-    SymbolKind.FUNCTION: _('Function'),
-    SymbolKind.VARIABLE: _('Variable'),
-    SymbolKind.CONSTANT: _('Constant'),
-    SymbolKind.STRING: _('String'),
-    SymbolKind.NUMBER: _('Number'),
-    SymbolKind.BOOLEAN: _('Boolean'),
-    SymbolKind.ARRAY: _('Array'),
-    SymbolKind.OBJECT: _('Object'),
-    SymbolKind.KEY: _('Key'),
-    SymbolKind.NULL: _('Null'),
-    SymbolKind.ENUM_MEMBER: _('Enum member'),
-    SymbolKind.STRUCT: _('Struct'),
-    SymbolKind.EVENT: _('Event'),
-    SymbolKind.OPERATOR: _('Operator'),
-    SymbolKind.TYPE_PARAMETER: _('Type parameter'),
-    SymbolKind.CELL: _('Cell'),
-    SymbolKind.BLOCK_COMMENT: _('Block comment')
+    lsp.SymbolKind.File: _('File'),
+    lsp.SymbolKind.Module: _('Module'),
+    lsp.SymbolKind.Namespace: _('Namespace'),
+    lsp.SymbolKind.Package: _('Package'),
+    lsp.SymbolKind.Class: _('Class'),
+    lsp.SymbolKind.Method: _('Method'),
+    lsp.SymbolKind.Property: _('Property'),
+    lsp.SymbolKind.Field: _('Attribute'),
+    lsp.SymbolKind.Constructor: _('constructor'),
+    lsp.SymbolKind.Enum: _('Enum'),
+    lsp.SymbolKind.Interface: _('Interface'),
+    lsp.SymbolKind.Function: _('Function'),
+    lsp.SymbolKind.Variable: _('Variable'),
+    lsp.SymbolKind.Constant: _('Constant'),
+    lsp.SymbolKind.String: _('String'),
+    lsp.SymbolKind.Number: _('Number'),
+    lsp.SymbolKind.Boolean: _('Boolean'),
+    lsp.SymbolKind.Array: _('Array'),
+    lsp.SymbolKind.Object: _('Object'),
+    lsp.SymbolKind.Key: _('Key'),
+    lsp.SymbolKind.Null: _('Null'),
+    lsp.SymbolKind.EnumMember: _('Enum member'),
+    lsp.SymbolKind.Struct: _('Struct'),
+    lsp.SymbolKind.Event: _('Event'),
+    lsp.SymbolKind.Operator: _('Operator'),
+    lsp.SymbolKind.TypeParameter: _('Type parameter'),
+    SpyderSymbolKind.Cell: _('Cell'),
+    SpyderSymbolKind.BlockComment: _('Block comment'),
 }
 
 
@@ -266,6 +278,7 @@ class OutlineExplorerTreeWidget(OneColumnTree):
         self._current_editor = None
         self._languages = []
         self.is_visible = False
+        self._symbols_expanded_state: dict[str, bool] = {}
 
         self.currentItemChanged.connect(self.selection_switched)
         self.itemExpanded.connect(self.tree_item_expanded)
@@ -579,24 +592,34 @@ class OutlineExplorerTreeWidget(OneColumnTree):
 
         # Create tree with items that come from the LSP
         for symbol in items:
-            symbol_name = symbol['name']
-            symbol_kind = symbol['kind']
+            symbol_name = symbol.name
+            symbol_kind = symbol.kind
             if language.lower() == 'python':
-                if symbol_kind == SymbolKind.MODULE:
-                    continue
-                if (symbol_kind == SymbolKind.VARIABLE and
-                        not self.display_variables):
-                    continue
-                if (symbol_kind == SymbolKind.FIELD and
-                        not self.display_variables):
+                if symbol_kind == lsp.SymbolKind.Module:
                     continue
 
-            # NOTE: This could be also a DocumentSymbol
-            symbol_range = symbol['location']['range']
-            symbol_start = symbol_range['start']['line']
-            symbol_end = symbol_range['end']['line']
+                if (
+                    symbol_kind == lsp.SymbolKind.Variable
+                    and not self.display_variables
+                ):
+                    continue
+
+                if (
+                    symbol_kind == lsp.SymbolKind.Field
+                    and not self.display_variables
+                ):
+                    continue
+
+            symbol_range = _symbol_range(symbol)
+            symbol_start = symbol_range.start.line
+            symbol_end = symbol_range.end.line
             symbol_repr = SymbolStatus(symbol_name, symbol_kind,
                                        (symbol_start, symbol_end), None)
+            if self._symbols_expanded_state.get(symbol_name):
+                symbol_repr.status = True
+            else:
+                self._symbols_expanded_state[symbol_name] = False
+                symbol_repr.status = False
             tree_info.append((symbol_start, symbol_end + 1, symbol_repr))
 
         tree = IntervalTree.from_tuples(tree_info)
@@ -771,7 +794,7 @@ class OutlineExplorerTreeWidget(OneColumnTree):
             iterator += 1
         return items
 
-    def activated(self, item):
+    def on_item_activated(self, item):
         """Double-click event"""
         editor_root = self.editor_items.get(
             self.editor_ids.get(self.current_editor))
@@ -800,11 +823,11 @@ class OutlineExplorerTreeWidget(OneColumnTree):
                     break
             break
 
-    def clicked(self, item):
+    def on_item_clicked(self, item):
         """Click event"""
         if isinstance(item, FileRootItem):
             self.root_item_selected(item)
-        self.activated(item)
+        self.on_item_activated(item)
 
     def selection_switched(self, current_item, previous_item):
         if current_item is not None:
@@ -817,10 +840,12 @@ class OutlineExplorerTreeWidget(OneColumnTree):
     def tree_item_collapsed(self, item):
         ref = item.ref
         ref.status = False
+        self._symbols_expanded_state[ref.name] = False
 
     def tree_item_expanded(self, item):
         ref = item.ref
         ref.status = True
+        self._symbols_expanded_state[ref.name] = True
 
     def set_editors_to_update(self, language, reset_info=False):
         """Set editors to update per language."""

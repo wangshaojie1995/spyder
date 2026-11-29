@@ -93,7 +93,7 @@ class RunContainer(PluginMainContainer):
 
         self.create_action(
             RunActions.GlobalConfigurations,
-            _("&Global configurations"),
+            _("&Global presets"),
             triggered=self.sig_open_preferences_requested
         )
 
@@ -120,8 +120,12 @@ class RunContainer(PluginMainContainer):
         self.run_executor_actions: Dict[
             Tuple[str, str], Tuple[QAction, Callable]] = {}
 
+        # 'File' is the only super context we support for now. It needs to be
+        # set here so that run actions for files in different plugins (e.g.
+        # 'Debug file') are declared correctly at startup.
+        # Fixes spyder-ide/spyder#23694
+        self.super_contexts: Set[str] = {RunContext.File}
         self.supported_extension_contexts: Dict[str, Set[Tuple[str, str]]] = {}
-        self.super_contexts: Set[str] = set({})
 
         self.last_executed_file: Optional[str] = None
         self.last_executed_per_context: Set[Tuple[str, str]] = set()
@@ -267,17 +271,11 @@ class RunContainer(PluginMainContainer):
 
         return anonymous_execution_run
 
-    def run_file(self, selected_uuid=None, selected_executor=None):
+    def run_file(
+        self, selected_uuid=None, selected_executor=None, rerun=False
+    ):
         if not isinstance(selected_uuid, bool) and selected_uuid is not None:
-            self.switch_focused_run_configuration(selected_uuid)
-
-        if selected_executor is None:
-            # If the executor is not provided, check if the file has a default
-            # one.
-            metadata = self.metadata_model.get_selected_metadata()
-            if metadata is not None:
-                extension = metadata["input_extension"]
-                selected_executor = self._get_default_executor(extension)
+            self.switch_focused_run_configuration(selected_uuid, rerun)
 
         self.edit_run_configurations(
             display_dialog=False,
@@ -303,6 +301,14 @@ class RunContainer(PluginMainContainer):
         self.dialog.sig_delete_config_requested.connect(
             self.delete_executor_configuration_parameters
         )
+
+        # If the file is going to be executed (not configured) and the executor
+        # is not provided, check if it has a default one.
+        if not display_dialog and selected_executor is None:
+            metadata = self.metadata_model.get_selected_metadata()
+            if metadata is not None:
+                extension = metadata["input_extension"]
+                selected_executor = self._get_default_executor(extension)
 
         if selected_executor is not None:
             self.dialog.select_executor(selected_executor)
@@ -380,13 +386,17 @@ class RunContainer(PluginMainContainer):
             executor.exec_run_configuration(run_conf, ext_params)
 
     def re_run_file(self):
-        self.run_file(self.last_executed_file, selected_executor=None)
-    
+        self.run_file(
+            self.last_executed_file, selected_executor=None, rerun=True
+        )
+
     @property
     def currently_selected_configuration(self):
         return self.metadata_model.get_current_run_configuration()
 
-    def switch_focused_run_configuration(self, uuid: Optional[str]):
+    def switch_focused_run_configuration(
+        self, uuid: Optional[str], rerun: bool = False
+    ):
         uuid = uuid or None
 
         # We need the first check to correctly update the run and context
@@ -397,7 +407,12 @@ class RunContainer(PluginMainContainer):
 
         self.metadata_model.set_current_run_configuration(uuid)
 
-        if uuid is not None:
+        # For now, the default executor for run_action is the IPython console,
+        # so we check if it's enabled to enable the action too.
+        # TODO: Fix this when we make the executor configurable.
+        if uuid is not None and self._plugin.is_plugin_enabled(
+            Plugins.IPythonConsole
+        ):
             self.run_action.setEnabled(True)
             self.configure_action.setEnabled(True)
 
@@ -405,8 +420,10 @@ class RunContainer(PluginMainContainer):
             self.current_input_provider = metadata['source']
             self.current_input_extension = metadata['input_extension']
 
-            input_provider = self.run_metadata_provider[uuid]
-            input_provider.focus_run_configuration(uuid)
+            if not rerun:
+                input_provider = self.run_metadata_provider[uuid]
+                input_provider.focus_run_configuration(uuid)
+
             self.set_actions_status()
 
             return
@@ -455,8 +472,12 @@ class RunContainer(PluginMainContainer):
             status = key in self.executor_model
             status = status and key in input_provider_ext_ctxs
 
+            # Re-run actions execute the last executed configuration for
+            # their context, which doesn't need to belong to the currently
+            # focused file (see spyder-ide/spyder#23076), so their status
+            # must be computed from it.
             last_run_exists = (
-                (self.currently_selected_configuration,
+                (self._last_executed_configuration,
                  context) in self.last_executed_per_context)
 
             action, __ = self.re_run_actions[(context, act, mod)]
@@ -530,7 +551,7 @@ class RunContainer(PluginMainContainer):
         Cell can be used if and only if the file was registered.
 
         2. The button will be registered as `run <context>` or
-        `run <context> <context_modificator> and <extra_action_name>` 
+        `run <context> <context_modificator> and <extra_action_name>`
         on the action registry.
 
         3. The created button will operate over the last focused run input

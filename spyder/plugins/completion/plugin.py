@@ -5,21 +5,29 @@
 # (see spyder/__init__.py for details)
 
 """
-Spyder completion plugin.
+Legacy completion plugin.
 
-This plugin is in charge of creating and managing multiple code completion and
-introspection providers.
+Hosts third-party :class:`SpyderCompletionProvider` instances registered
+through the ``spyder.completions`` entry point and exposes them to the
+LanguageServices plugin as a single provider named ``"completions"``.
+
+.. deprecated::
+
+    New providers must implement
+    :class:`spyder.plugins.languageservices.api.provider.LanguageServicesProvider`
+    and register through the ``spyder.language_services`` entry point.
 """
 
 # Standard library imports
-import functools
+from importlib.metadata import entry_points
 import inspect
 import logging
-import sys
 from typing import List, Union
+import warnings
 import weakref
 
 # Third-party imports
+from lsprotocol import types as lsp
 from packaging.version import parse
 from qtpy.QtCore import QRecursiveMutex, QMutexLocker, QTimer, Slot, Signal
 
@@ -28,78 +36,99 @@ from spyder.api.plugins import SpyderPluginV2, Plugins
 from spyder.api.plugin_registration.decorators import (
     on_plugin_available, on_plugin_teardown)
 from spyder.api.translations import _
-from spyder.config.user import NoDefault
-from spyder.plugins.completion.api import (CompletionRequestTypes,
-                                           SpyderCompletionProvider,
-                                           COMPLETION_ENTRYPOINT)
-from spyder.plugins.completion.confpage import CompletionConfigPage
+from spyder.plugins.completion.api import (
+    COMPLETION_ENTRYPOINT,
+    DOCUMENT_CURSOR_EVENT,
+    SpyderCompletionProvider,
+)
 from spyder.plugins.completion.container import CompletionContainer
-
-# See compatibility note on `group` keyword:
-# https://docs.python.org/3/library/importlib.metadata.html#entry-points
-if sys.version_info < (3, 10):  # pragma: no cover
-    from importlib_metadata import entry_points
-else:  # pragma: no cover
-    from importlib.metadata import entry_points
 
 
 logger = logging.getLogger(__name__)
 
 # List of completion requests
-# e.g., textDocument/didOpen, workspace/configurationDidChange, etc.
-COMPLETION_REQUESTS = [getattr(CompletionRequestTypes, c)
-                       for c in dir(CompletionRequestTypes) if c.isupper()]
-
-
-def partialclass(cls, *args, **kwds):
-    """Return a partial class constructor."""
-    class NewCls(cls):
-        __init__ = functools.partialmethod(cls.__init__, *args, **kwds)
-    return NewCls
+# e.g., textDocument/didOpen, workspace/didChangeConfiguration, etc.
+COMPLETION_REQUESTS = [
+    lsp.INITIALIZE,
+    lsp.INITIALIZED,
+    lsp.SHUTDOWN,
+    lsp.EXIT,
+    lsp.CANCEL_REQUEST,
+    lsp.WINDOW_SHOW_MESSAGE,
+    lsp.WINDOW_SHOW_MESSAGE_REQUEST,
+    lsp.WINDOW_LOG_MESSAGE,
+    lsp.TELEMETRY_EVENT,
+    lsp.CLIENT_REGISTER_CAPABILITY,
+    lsp.CLIENT_UNREGISTER_CAPABILITY,
+    lsp.WORKSPACE_WORKSPACE_FOLDERS,
+    lsp.WORKSPACE_DID_CHANGE_WORKSPACE_FOLDERS,
+    lsp.WORKSPACE_CONFIGURATION,
+    lsp.WORKSPACE_DID_CHANGE_CONFIGURATION,
+    lsp.WORKSPACE_DID_CHANGE_WATCHED_FILES,
+    lsp.WORKSPACE_SYMBOL,
+    lsp.WORKSPACE_EXECUTE_COMMAND,
+    lsp.WORKSPACE_APPLY_EDIT,
+    lsp.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS,
+    lsp.TEXT_DOCUMENT_DID_OPEN,
+    lsp.TEXT_DOCUMENT_DID_CHANGE,
+    lsp.TEXT_DOCUMENT_WILL_SAVE,
+    lsp.TEXT_DOCUMENT_WILL_SAVE_WAIT_UNTIL,
+    lsp.TEXT_DOCUMENT_DID_SAVE,
+    lsp.TEXT_DOCUMENT_DID_CLOSE,
+    lsp.TEXT_DOCUMENT_COMPLETION,
+    lsp.COMPLETION_ITEM_RESOLVE,
+    lsp.TEXT_DOCUMENT_HOVER,
+    lsp.TEXT_DOCUMENT_SIGNATURE_HELP,
+    lsp.TEXT_DOCUMENT_REFERENCES,
+    lsp.TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT,
+    lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL,
+    lsp.TEXT_DOCUMENT_FORMATTING,
+    lsp.TEXT_DOCUMENT_FOLDING_RANGE,
+    lsp.TEXT_DOCUMENT_RANGE_FORMATTING,
+    lsp.TEXT_DOCUMENT_ON_TYPE_FORMATTING,
+    lsp.TEXT_DOCUMENT_DEFINITION,
+    lsp.TEXT_DOCUMENT_CODE_ACTION,
+    lsp.TEXT_DOCUMENT_CODE_LENS,
+    lsp.CODE_LENS_RESOLVE,
+    lsp.TEXT_DOCUMENT_DOCUMENT_LINK,
+    lsp.DOCUMENT_LINK_RESOLVE,
+    lsp.TEXT_DOCUMENT_RENAME,
+    DOCUMENT_CURSOR_EVENT,
+]
 
 
 class CompletionPlugin(SpyderPluginV2):
     """
-    Spyder completion plugin.
+    Legacy completion plugin (deprecated).
 
-    This class provides a completion and linting plugin for the editor in
-    Spyder.
-
-    This plugin works by forwarding all the completion/linting requests to a
-    set of :class:`SpyderCompletionProvider` instances that are discovered
-    and registered via entrypoints.
-
-    This plugin can assume that `fallback`, `snippets` and `lsp`
-    completion providers are available, since they are included as part of
-    Spyder.
+    It forwards completion/linting requests to the third-party
+    :class:`SpyderCompletionProvider` instances discovered through the
+    ``spyder.completions`` entry point. Spyder's own providers live in the
+    LanguageServices plugin, which also consume this plugin's providers
+    through :class:`~spyder.plugins.completion.adapter.LegacyCompletionsProvider`.
     """
 
     NAME = 'completions'
     CONF_SECTION = 'completions'
-    REQUIRES = [Plugins.Preferences]
-    OPTIONAL = [
+    REQUIRES = [
+        Plugins.Editor,
         Plugins.MainInterpreter,
         Plugins.MainMenu,
+        Plugins.Preferences,
+        Plugins.LanguageServices,
+    ]
+    OPTIONAL = [
         Plugins.IPythonConsole,
         Plugins.PythonpathManager,
-        Plugins.StatusBar,
     ]
 
     CONF_FILE = False
-
-    # Additional configuration tabs for this plugin, this attribute is
-    # initialized dynamically based on the provider information.
-    ADDITIONAL_CONF_TABS = {}
-
-    # The configuration page is created dynamically based on the providers
-    # loaded
-    CONF_WIDGET_CLASS = None
 
     # Container used to store graphical widgets
     CONTAINER_CLASS = CompletionContainer
 
     # ------------------------------- Signals ---------------------------------
-    sig_response_ready = Signal(str, int, dict)
+    sig_response_ready = Signal(str, int, object)
     """
     This signal is used to receive a response from a completion provider.
 
@@ -109,8 +138,8 @@ class CompletionPlugin(SpyderPluginV2):
         Name of the completion client that produced this response.
     request_seq: int
         Sequence number for the request.
-    response: dict
-        Actual request corpus response.
+    response: object
+        Actual request corpus response (lsprotocol object or list thereof).
     """
 
     sig_provider_ready = Signal(str)
@@ -124,16 +153,17 @@ class CompletionPlugin(SpyderPluginV2):
         Name of the completion client.
     """
 
-    sig_pythonpath_changed = Signal(object, object)
+    sig_pythonpath_changed = Signal(object, bool)
     """
-    This signal is used to receive changes on the PythonPath.
+    This signal is used to receive changes on the Python path values handled
+    by Spyder.
 
     Parameters
     ----------
-    prev_path: dict
-        Previous PythonPath settings.
-    new_path: dict
+    new_path: list of str
         New PythonPath settings.
+    prioritize
+        Whether to prioritize PYTHONPATH in sys.path
     """
 
     _sig_interpreter_changed = Signal(str)
@@ -147,16 +177,15 @@ class CompletionPlugin(SpyderPluginV2):
         Path to the new interpreter.
     """
 
-    sig_language_completions_available = Signal(dict, str)
+    sig_language_completions_available = Signal(object, str)
     """
     This signal is used to indicate that completion services are available
     for a given programming language.
 
     Parameters
     ----------
-    completion_capabilites: dict
-        Available configurations supported by the providers, it should conform
-        to `spyder.plugins.completion.api.SERVER_CAPABILITES`.
+    completion_capabilites: lsp.ServerCapabilities
+        Server capabilities reported during LSP initialization.
     language: str
         Name of the programming language whose completion capabilites are
         available.
@@ -188,13 +217,8 @@ class CompletionPlugin(SpyderPluginV2):
     RUNNING = 'running'
     STOPPED = 'stopped'
 
-    SKIP_INTERMEDIATE_REQUESTS = {
-        CompletionRequestTypes.DOCUMENT_COMPLETION
-    }
-
-    AGGREGATE_RESPONSES = {
-        CompletionRequestTypes.DOCUMENT_COMPLETION
-    }
+    SKIP_INTERMEDIATE_REQUESTS = {lsp.TEXT_DOCUMENT_COMPLETION}
+    AGGREGATE_RESPONSES = {lsp.TEXT_DOCUMENT_COMPLETION}
 
     def __init__(self, parent, configuration=None):
         super().__init__(parent, configuration)
@@ -247,14 +271,8 @@ class CompletionPlugin(SpyderPluginV2):
                                f'point {entry_point}')
                 raise e
 
-        # Register statusbar widgets
-        self.register_statusbar_widgets(plugin_loaded=False)
-
-        # Define configuration page and tabs
-        (conf_providers, conf_tabs) = self.gather_providers_and_configtabs()
-        self.CONF_WIDGET_CLASS = partialclass(
-            CompletionConfigPage, providers=conf_providers)
-        self.ADDITIONAL_CONF_TABS = {'completions': conf_tabs}
+        # Provider registered with the LanguageServices plugin
+        self._legacy_provider = None
 
     # ---- SpyderPluginV2 API
     @staticmethod
@@ -272,12 +290,19 @@ class CompletionPlugin(SpyderPluginV2):
         return cls.create_icon('completions')
 
     def on_initialize(self):
-        self.start_all_providers()
+        if self.providers:
+            warnings.warn(
+                "The spyder.completions entry point and "
+                "SpyderCompletionProvider are deprecated. Implement "
+                "spyder.plugins.languageservices.api.LanguageServicesProvider "
+                "and register it through the spyder.language_services entry "
+                "point instead. Loaded legacy providers: "
+                f"{sorted(self.providers)}",
+                DeprecationWarning,
+                stacklevel=2,
+            )
 
-    @on_plugin_available(plugin=Plugins.Preferences)
-    def on_preferences_available(self):
-        preferences = self.get_plugin(Plugins.Preferences)
-        preferences.register_plugin_preferences(self)
+        self.start_all_providers()
 
     @on_plugin_available(plugin=Plugins.MainInterpreter)
     def on_maininterpreter_available(self):
@@ -289,13 +314,6 @@ class CompletionPlugin(SpyderPluginV2):
             maininterpreter.sig_interpreter_changed.connect(
                 self._sig_interpreter_changed
             )
-
-    @on_plugin_available(plugin=Plugins.StatusBar)
-    def on_statusbar_available(self):
-        container = self.get_container()
-        self.statusbar = self.get_plugin(Plugins.StatusBar)
-        for sb in container.all_statusbar_widgets():
-            self.statusbar.add_status_widget(sb)
 
     @on_plugin_available(plugin=Plugins.MainMenu)
     def on_mainmenu_available(self):
@@ -322,10 +340,25 @@ class CompletionPlugin(SpyderPluginV2):
             self._sig_interpreter_changed
         )
 
-    @on_plugin_teardown(plugin=Plugins.Preferences)
-    def on_preferences_teardown(self):
-        preferences = self.get_plugin(Plugins.Preferences)
-        preferences.deregister_plugin_preferences(self)
+    @on_plugin_available(plugin=Plugins.LanguageServices)
+    def on_language_services_available(self):
+        from spyder.plugins.completion.adapter import (
+            LegacyCompletionsProvider,
+        )
+
+        language_services = self.get_plugin(Plugins.LanguageServices)
+        self._legacy_provider = LegacyCompletionsProvider(
+            language_services, self
+        )
+        language_services.register_provider(self._legacy_provider)
+
+    @on_plugin_teardown(plugin=Plugins.LanguageServices)
+    def on_language_services_teardown(self):
+        language_services = self.get_plugin(Plugins.LanguageServices)
+        language_services.unregister_provider(
+            self._legacy_provider.NAME
+        )
+        self._legacy_provider = None
 
     @on_plugin_teardown(plugin=Plugins.MainInterpreter)
     def on_maininterpreter_teardown(self):
@@ -336,13 +369,6 @@ class CompletionPlugin(SpyderPluginV2):
             maininterpreter.sig_interpreter_changed.disconnect(
                 self._sig_interpreter_changed
             )
-
-    @on_plugin_teardown(plugin=Plugins.StatusBar)
-    def on_statusbar_teardown(self):
-        container = self.get_container()
-        self.statusbar = self.get_plugin(Plugins.StatusBar)
-        for sb in container.all_statusbar_widgets():
-            self.statusbar.remove_status_widget(sb.ID)
 
     @on_plugin_teardown(plugin=Plugins.MainMenu)
     def on_mainmenu_teardown(self):
@@ -433,13 +459,12 @@ class CompletionPlugin(SpyderPluginV2):
                 option_name, provider_name, *__ = option
                 if option_name == 'enabled_providers':
                     provider_status = self.get_conf(
-                        ('enabled_providers', provider_name))
+                        ('enabled_providers', provider_name)
+                    )
                     if provider_status:
                         self.start_provider_instance(provider_name)
-                        self.register_statusbar_widget(provider_name)
                     else:
                         self.shutdown_provider_instance(provider_name)
-                        self.unregister_statusbar(provider_name)
                 elif option_name == 'provider_configuration':
                     providers_to_update |= {provider_name}
 
@@ -447,251 +472,6 @@ class CompletionPlugin(SpyderPluginV2):
         for provider_name in self.providers:
             provider_info = self.providers[provider_name]
             provider_info['instance'].on_mainwindow_visible()
-
-    # ---------------------------- Status bar widgets -------------------------
-    def register_statusbar_widgets(self, plugin_loaded=True):
-        """
-        Register status bar widgets for all providers with the container.
-
-        Parameters
-        ----------
-        plugin_loaded: bool
-            True if the plugin is already loaded in Spyder, False if it is
-            being loaded. This is needed to avoid adding statusbar widgets
-            multiple times at startup.
-        """
-        for provider_key in self.providers:
-            provider_on = self.get_conf(
-                ('enabled_providers', provider_key), True)
-            if provider_on:
-                self.register_statusbar_widget(
-                    provider_key, plugin_loaded=plugin_loaded)
-
-    def register_statusbar_widget(self, provider_name, plugin_loaded=True):
-        """
-        Register statusbar widgets for a given provider.
-
-        Parameters
-        ----------
-        provider_name: str
-            Name of the provider that is going to create statusbar widgets.
-        plugin_loaded: bool
-            True if the plugin is already loaded in Spyder, False if it is
-            being loaded.
-        """
-        container = self.get_container()
-        provider = self.providers[provider_name]['instance']
-        widgets_ids = container.register_statusbar_widgets(
-            provider.STATUS_BAR_CLASSES, provider_name)
-        if plugin_loaded:
-            for id_ in widgets_ids:
-                current_widget = container.statusbar_widgets[id_]
-                # Validation to check for status bar registration before trying
-                # to add a widget.
-                # See spyder-ide/spyder#16997
-                if id_ not in self.statusbar.get_status_widgets():
-                    self.statusbar.add_status_widget(current_widget)
-
-    def unregister_statusbar(self, provider_name):
-        """
-        Unregister statusbar widgets for a given provider.
-
-        Parameters
-        ----------
-        provider_name: str
-            Name of the provider that is going to delete statusbar widgets.
-        """
-        container = self.get_container()
-        provider_keys = self.get_container().get_provider_statusbar_keys(
-            provider_name)
-        for id_ in provider_keys:
-            # Validation to check for status bar registration before trying
-            # to remove a widget.
-            # See spyder-ide/spyder#16997
-            if id_ in container.statusbar_widgets:
-                self.get_container().remove_statusbar_widget(id_)
-                self.statusbar.remove_status_widget(id_)
-
-    # -------- Completion provider initialization redefinition wrappers -------
-    def gather_providers_and_configtabs(self):
-        """
-        Gather and register providers and their configuration tabs.
-
-        This method iterates over all completion providers, takes their
-        corresponding configuration tabs, and patches the methods that
-        interact with writing/reading/removing configuration options to
-        consider provider options that are stored inside this plugin's
-        `provider_configuration` option, which makes providers unaware
-        of the CompletionPlugin existence.
-        """
-        conf_providers = []
-        conf_tabs = []
-        widget_funcs = self.gather_create_ops()
-
-        for provider_key in self.providers:
-            provider = self.providers[provider_key]['instance']
-            for tab in provider.CONF_TABS:
-                # Add set_option/get_option/remove_option to tab definition
-                setattr(tab, 'get_option',
-                        self.wrap_get_option(provider_key))
-                setattr(tab, 'set_option',
-                        self.wrap_set_option(provider_key))
-                setattr(tab, 'remove_option',
-                        self.wrap_remove_option(provider_key))
-
-                # Wrap apply_settings to return settings correctly
-                setattr(tab, 'apply_settings',
-                        self.wrap_apply_settings(tab, provider_key))
-
-                # Wrap create_* methods to consider provider
-                for name, pos in widget_funcs:
-                    setattr(tab, name,
-                            self.wrap_create_op(name, pos, provider_key))
-
-            conf_tabs += provider.CONF_TABS
-            conf_providers.append((provider_key, provider.get_name()))
-
-        return conf_providers, conf_tabs
-
-    def gather_create_ops(self):
-        """
-        Extract all the create_* methods declared in the
-        :class:`spyder.api.preferences.PluginConfigPage` class
-        """
-        # Filter widget creation functions in ConfigPage
-        members = inspect.getmembers(CompletionConfigPage)
-        widget_funcs = []
-        for name, call in members:
-            if name.startswith('create_'):
-                sig = inspect.signature(call)
-                parameters = sig.parameters
-                if 'option' in sig.parameters:
-                    pos = -1
-                    for param in parameters:
-                        if param == 'option':
-                            break
-                        pos += 1
-                    widget_funcs.append((name, pos))
-        return widget_funcs
-
-    def wrap_get_option(self, provider):
-        """
-        Wraps `get_option` method for a provider config tab to consider its
-        actual section nested inside the `provider_configuration` key of this
-        plugin options.
-
-        This wrapper method allows configuration tabs to not be aware about
-        their presence behind the completion plugin.
-        """
-        plugin = self
-
-        def wrapper(self, option, default=NoDefault, section=None):
-            if section is None:
-                if isinstance(option, tuple):
-                    option = ('provider_configuration', provider, 'values',
-                              *option)
-                else:
-                    option = ('provider_configuration', provider, 'values',
-                              option)
-            return plugin.get_conf(option, default, section)
-        return wrapper
-
-    def wrap_set_option(self, provider):
-        """
-        Wraps `set_option` method for a provider config tab to consider its
-        actual section nested inside the `provider_configuration` key of this
-        plugin options.
-
-        This wrapper method allows configuration tabs to not be aware about
-        their presence behind the completion plugin.
-        """
-        plugin = self
-
-        def wrapper(self, option, value, section=None,
-                    recursive_notification=False):
-            if section is None:
-                if isinstance(option, tuple):
-                    option = ('provider_configuration', provider, 'values',
-                              *option)
-                else:
-                    option = ('provider_configuration', provider, 'values',
-                              option)
-            return plugin.set_conf(
-                option, value, section,
-                recursive_notification=recursive_notification)
-        return wrapper
-
-    def wrap_remove_option(self, provider):
-        """
-        Wraps `remove_option` method for a provider config tab to consider its
-        actual section nested inside the `provider_configuration` key of this
-        plugin options.
-
-        This wrapper method allows configuration tabs to not be aware about
-        their presence behind the completion plugin.
-        """
-        plugin = self
-
-        def wrapper(self, option, section=None):
-            if section is None:
-                if isinstance(option, tuple):
-                    option = ('provider_configuration', provider, 'values',
-                              *option)
-                else:
-                    option = ('provider_configuration', provider, 'values',
-                              option)
-                return plugin.remove_conf(option, section)
-        return wrapper
-
-    def wrap_create_op(self, create_name, opt_pos, provider):
-        """
-        Wraps `create_*` methods for a provider config tab to consider its
-        actual section nested inside the `provider_configuration` key of this
-        plugin options.
-
-        This wrapper method allows configuration tabs to not be aware about
-        their presence behind the completion plugin.
-        """
-        def wrapper(self, *args, **kwargs):
-            if kwargs.get('section', None) is None:
-                arg_list = list(args)
-                if isinstance(args[opt_pos], tuple):
-                    arg_list[opt_pos] = (
-                        'provider_configuration', provider, 'values',
-                        *args[opt_pos])
-                else:
-                    arg_list[opt_pos] = (
-                        'provider_configuration', provider, 'values',
-                        args[opt_pos])
-                args = tuple(arg_list)
-            call = getattr(self.parent, create_name)
-            widget = call(*args, **kwargs)
-            widget.setParent(self)
-            return widget
-        return wrapper
-
-    def wrap_apply_settings(self, Tab, provider):
-        """
-        Wraps `apply_settings` method for a provider config tab to consider its
-        actual section nested inside the `provider_configuration` key of this
-        plugin options.
-
-        This wrapper method allows configuration tabs to not be aware about
-        their presence behind the completion plugin.
-        """
-        prev_method = Tab.apply_settings
-
-        def wrapper(self):
-            wrapped_opts = set({})
-            for opt in prev_method(self):
-                if isinstance(opt, tuple):
-                    wrapped_opts |= {('provider_configuration',
-                                      provider, 'values', *opt)}
-                else:
-                    wrapped_opts |= {(
-                        'provider_configuration', provider, 'values', opt)}
-            return wrapped_opts
-        return wrapper
 
     # ---------- Completion provider registering/start/stop methods -----------
     @staticmethod
@@ -799,8 +579,6 @@ class CompletionPlugin(SpyderPluginV2):
         provider_instance.sig_show_widget.connect(
             container.show_widget
         )
-        provider_instance.sig_call_statusbar.connect(
-            container.statusbar_rpc)
         provider_instance.sig_open_file.connect(self.sig_open_file)
 
         self.sig_pythonpath_changed.connect(
@@ -996,7 +774,7 @@ class CompletionPlugin(SpyderPluginV2):
             request.
         req_type: str
             Type of request, one of
-            :class:`spyder.plugins.completion.api.CompletionRequestTypes`
+            ``lsprotocol.types`` LSP method name constants
         req: dict
             Request body
             {
@@ -1046,7 +824,7 @@ class CompletionPlugin(SpyderPluginV2):
             request.
         notification_type: str
             Type of request, one of
-            :class:`spyder.plugins.completion.api.CompletionRequestTypes`
+            ``lsprotocol.types`` LSP method name constants
         notification: dict
             Request body
             {
@@ -1070,7 +848,7 @@ class CompletionPlugin(SpyderPluginV2):
         ----------
         req_type: str
             Type of request, one of
-            :class:`spyder.plugins.completion.api.CompletionRequestTypes`.
+            ``lsprotocol.types`` LSP method name constants.
         req: dict
             Request body:
             {
@@ -1151,9 +929,10 @@ class CompletionPlugin(SpyderPluginV2):
                 )
 
     # ----------------- Completion result processing methods ------------------
-    @Slot(str, int, dict)
+    @Slot(str, int, object)
     def receive_response(
-            self, completion_source: str, req_id: int, resp: dict):
+        self, completion_source: str, req_id: int, resp: object
+    ):
         """Process request response from a completion provider."""
         logger.debug("Completion plugin: Request {0} Got response "
                      "from {1}".format(req_id, completion_source))
@@ -1212,13 +991,11 @@ class CompletionPlugin(SpyderPluginV2):
                 if all_returned or any_nonempty:
                     self.skip_and_reply(req_id)
         else:
-            # Any empty response will be discarded and the completion
-            # loop will wait for the next non-empty response.
-            # This should fix the scenario where a provider does not have a
-            # response for a non-aggregated request but the LSP does.
-            any_nonempty = any(request_responses['sources'].get(source)
-                               for source in sorted_providers)
-            if any_nonempty:
+            any_responded = any(
+                request_responses['sources'].get(source) is not None
+                for source in sorted_providers
+            )
+            if any_responded:
                 self.skip_and_reply(req_id)
 
     def skip_and_reply(self, req_id: int):
@@ -1259,7 +1036,7 @@ class CompletionPlugin(SpyderPluginV2):
         response_instance = request_responses['response_instance']()
         logger.debug('Gather responses for {0}'.format(req_type))
 
-        if req_type == CompletionRequestTypes.DOCUMENT_COMPLETION:
+        if req_type == lsp.TEXT_DOCUMENT_COMPLETION:
             responses = self.gather_completions(req_id_responses)
         else:
             responses = self.gather_responses(req_type, req_id_responses)
@@ -1274,8 +1051,7 @@ class CompletionPlugin(SpyderPluginV2):
 
     def gather_completions(self, req_id_responses: dict):
         """Gather completion responses from providers."""
-        priorities = self.source_priority[
-            CompletionRequestTypes.DOCUMENT_COMPLETION]
+        priorities = self.source_priority[lsp.TEXT_DOCUMENT_COMPLETION]
         priorities = sorted(list(priorities.keys()),
                             key=lambda p: priorities[p])
 
@@ -1285,18 +1061,18 @@ class CompletionPlugin(SpyderPluginV2):
         for priority, source in enumerate(priorities):
             if source not in req_id_responses:
                 continue
-            for response in req_id_responses[source].get('params', []):
-                dedupe_key = response['label'].strip()
+            for item in (req_id_responses[source] or []):
+                dedupe_key = item.label.strip()
                 if dedupe_key in dedupe_set:
                     continue
                 dedupe_set.add(dedupe_key)
 
-                response['sortText'] = (priority, response['sortText'])
-                responses.append(response)
+                original = item.sort_text or item.label
+                item.sort_text = f'{priority:03d}_{original}'
+                responses.append(item)
                 merge_stats[source] += 1
 
         logger.debug('Responses statistics: {0}'.format(merge_stats))
-        responses = {'params': responses}
         return responses
 
     def gather_responses(self, req_type: int, responses: dict):
@@ -1304,7 +1080,9 @@ class CompletionPlugin(SpyderPluginV2):
         response = None
         for source in self.source_priority[req_type]:
             if source in responses:
-                response = responses[source].get('params', None)
-                if response:
+                candidate = responses[source]
+                if candidate is not None:
+                    response = candidate
                     break
-        return {'params': response}
+
+        return response

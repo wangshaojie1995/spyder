@@ -5,13 +5,12 @@
 # (see spyder/__init__.py for details)
 
 # Third party imports
-from qtpy import PYQT5, PYQT6
 from qtpy.QtCore import Qt, Slot
 from qtpy.QtWidgets import QAbstractItemView, QHeaderView, QTreeWidget
 
 # Local imports
+from spyder.api.translations import _
 from spyder.api.widgets.mixins import SpyderWidgetMixin
-from spyder.config.base import _
 from spyder.utils.icon_manager import ima
 from spyder.utils.qthelpers import get_item_user_text
 
@@ -31,17 +30,14 @@ class OneColumnTreeContextMenuSections:
     History = "history_section"
 
 
-class OneColumnTree(QTreeWidget, SpyderWidgetMixin):
+class OneColumnTree(SpyderWidgetMixin, QTreeWidget):
     """
     One-column tree widget with context menu.
     """
 
     def __init__(self, parent):
-        if PYQT5 or PYQT6:
-            super().__init__(parent, class_parent=parent)
-        else:
-            QTreeWidget.__init__(self, parent)
-            SpyderWidgetMixin.__init__(self, class_parent=parent)
+        QTreeWidget.__init__(self, parent)
+        SpyderWidgetMixin.__init__(self, class_parent=parent)
 
         self.__expanded_state = None
 
@@ -58,9 +54,9 @@ class OneColumnTree(QTreeWidget, SpyderWidgetMixin):
         self.common_actions = self.setup_common_actions()
 
         # Signals
-        self.itemActivated.connect(self.activated)
-        self.itemClicked.connect(self.clicked)
-        self.itemSelectionChanged.connect(self.item_selection_changed)
+        self.itemActivated.connect(self.on_item_activated)
+        self.itemClicked.connect(self.on_item_clicked)
+        self.itemSelectionChanged.connect(self.on_item_selection_changed)
 
         # To use mouseMoveEvent
         self.setMouseTracking(True)
@@ -70,7 +66,7 @@ class OneColumnTree(QTreeWidget, SpyderWidgetMixin):
         self.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.header().setStretchLastSection(False)
 
-        self.item_selection_changed()
+        self.on_item_selection_changed()
 
     # ---- SpyderWidgetMixin API
     # -------------------------------------------------------------------------
@@ -139,11 +135,11 @@ class OneColumnTree(QTreeWidget, SpyderWidgetMixin):
 
     # ---- Public API
     # -------------------------------------------------------------------------
-    def activated(self, item):
+    def on_item_activated(self, item):
         """Double-click event"""
         raise NotImplementedError
 
-    def clicked(self, item):
+    def on_item_clicked(self, item):
         pass
 
     def set_title(self, title):
@@ -213,7 +209,7 @@ class OneColumnTree(QTreeWidget, SpyderWidgetMixin):
         if items:
             self.scrollToItem(items[0])
 
-    def item_selection_changed(self):
+    def on_item_selection_changed(self):
         """Item selection has changed"""
         is_selection = len(self.selectedItems()) > 0
         self.expand_selection_action.setEnabled(is_selection)

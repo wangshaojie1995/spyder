@@ -21,13 +21,14 @@ from spyder.config.manager import CONF
 from spyder.plugins.editor.widgets.codeeditor.tests.conftest import (
     autopep8,
     black,
-    get_formatter_values
+    get_formatter_values,
+    ruff,
 )
 
 
 # ---- Tests
 @pytest.mark.order(1)
-@pytest.mark.parametrize('formatter', [autopep8, black])
+@pytest.mark.parametrize('formatter', [autopep8, black, ruff])
 def test_closing_document_formatting(
         formatter, completions_editor, qtbot, monkeypatch):
     """Check that auto-formatting works when closing an usaved file."""
@@ -37,21 +38,24 @@ def test_closing_document_formatting(
     # Set formatter
     editorstack.set_format_on_save(True)
     CONF.set(
-        'completions',
-        ('provider_configuration', 'lsp', 'values', 'formatting'),
+        'language_services',
+        ('providers', 'pylsp', 'values', 'formatting'),
         formatter
+    )
+    # Enable `ruff` plugin/linting in case the formatter being tested is `ruff`
+    CONF.set(
+        'language_services',
+        ('providers', 'pylsp', 'values', 'ruff'),
+        formatter == 'ruff'
     )
 
     completion_plugin.after_configuration_update([])
     qtbot.wait(2000)
 
     # Set text in editor
-    code_editor.set_text(text)
-
-    # Notify changes
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        code_editor.set_text(text)
 
     # Perform formatting while closing the file
     with qtbot.waitSignal(
@@ -71,7 +75,7 @@ def test_closing_document_formatting(
 
 @flaky(max_runs=20)
 @pytest.mark.order(1)
-@pytest.mark.parametrize('formatter', [autopep8, black])
+@pytest.mark.parametrize('formatter', [autopep8, black, ruff])
 def test_formatting_on_save(completions_editor, formatter, qtbot):
     """
     Check that auto-formatting on save works as expected and that we restore
@@ -85,21 +89,24 @@ def test_formatting_on_save(completions_editor, formatter, qtbot):
     # Set formatter
     editorstack.set_format_on_save(True)
     CONF.set(
-        'completions',
-        ('provider_configuration', 'lsp', 'values', 'formatting'),
+        'language_services',
+        ('providers', 'pylsp', 'values', 'formatting'),
         formatter
+    )
+    # Enable `ruff` plugin/linting in case the formatter being tested is `ruff`
+    CONF.set(
+        'language_services',
+        ('providers', 'pylsp', 'values', 'ruff'),
+        formatter == 'ruff'
     )
 
     completion_plugin.after_configuration_update([])
     qtbot.wait(2000)
 
     # Set text in editor
-    code_editor.set_text(text)
-
-    # Notify changes
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        code_editor.set_text(text)
 
     # Set a random current line
     current_line = random.randint(0, code_editor.blockCount())

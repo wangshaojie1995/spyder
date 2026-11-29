@@ -12,18 +12,17 @@ import sys
 
 # Third party imports
 import qstylizer.style
-from qtpy import PYQT5, PYQT6
 from qtpy.QtCore import QEvent, Qt, QUrl, Signal, Slot
 from qtpy.QtGui import QFontInfo
 from qtpy.QtWebEngineWidgets import (WEBENGINE, QWebEnginePage,
                                      QWebEngineSettings, QWebEngineView)
 from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QWidget
+from superqt.utils import qdebounced
 
 # Local imports
 from spyder.api.translations import _
 from spyder.api.widgets.mixins import SpyderWidgetMixin
 from spyder.config.base import DEV
-from spyder.py3compat import is_text_string, to_text_string
 from spyder.utils.icon_manager import ima
 from spyder.utils.palette import SpyderPalette
 from spyder.utils.qthelpers import (action2button, create_plugin_layout,
@@ -78,11 +77,12 @@ class WebPage(QWebEnginePage):
             self.linkClicked.emit(url)
             return False
 
-        return super(WebPage, self).acceptNavigationRequest(
-            url, navigation_type, isMainFrame)
+        return super().acceptNavigationRequest(
+            url, navigation_type, isMainFrame
+        )
 
 
-class WebView(QWebEngineView, SpyderWidgetMixin):
+class WebView(SpyderWidgetMixin, QWebEngineView):
     """
     Web view.
     """
@@ -96,14 +96,18 @@ class WebView(QWebEngineView, SpyderWidgetMixin):
     This signal is emitted when the widget loses focus.
     """
 
-    def __init__(self, parent, handle_links=True, class_parent=None):
+    def __init__(
+        self,
+        parent,
+        handle_links=True,
+        class_parent=None,
+        disable_zoom_with_mouse=False,
+    ):
         class_parent = parent if class_parent is None else class_parent
-        if PYQT5 or PYQT6:
-            super().__init__(parent, class_parent=class_parent)
-        else:
-            QWebEngineView.__init__(self, parent)
-            SpyderWidgetMixin.__init__(self, class_parent=class_parent)
+        QWebEngineView.__init__(self, parent)
+        SpyderWidgetMixin.__init__(self, class_parent=class_parent)
 
+        self._disable_zoom_with_mouse = disable_zoom_with_mouse
         self.zoom_factor = 1.
         self.context_menu = None
 
@@ -116,7 +120,9 @@ class WebView(QWebEngineView, SpyderWidgetMixin):
             self.setPage(web_page)
             self.source_text = ''
 
-    def setup(self, options={}):
+    def setup(self, options=None):
+        options = {} if options is None else options
+
         # Actions
         original_back_action = self.pageAction(QWebEnginePage.WebAction.Back)
         back_action = self.create_action(
@@ -175,7 +181,7 @@ class WebView(QWebEngineView, SpyderWidgetMixin):
         original_inspect_action = self.pageAction(
             QWebEnginePage.WebAction.InspectElement
         )
-        inspect_action = self.create_action(
+        self.inspect_action = self.create_action(
             name=WebViewActions.Inspect,
             text=_("Inspect"),
             triggered=original_inspect_action.trigger,
@@ -226,33 +232,47 @@ class WebView(QWebEngineView, SpyderWidgetMixin):
             )
 
         self.add_item_to_menu(
-            inspect_action,
+            self.inspect_action,
             menu=menu,
             section=WebViewMenuSections.Extras,
         )
 
-        if DEV and not WEBENGINE:
-            settings = self.page().settings()
-            settings.setAttribute(QWebEngineSettings.DeveloperExtrasEnabled,
-                                  True)
-            inspect_action.setVisible(True)
-        else:
-            inspect_action.setVisible(False)
+        if DEV:
+            self.inspect_action.setVisible(True)
 
+            if not WEBENGINE:
+                settings = self.page().settings()
+                settings.setAttribute(
+                    QWebEngineSettings.DeveloperExtrasEnabled, True
+                )
+
+    @qdebounced(timeout=200)
     def find_text(self, text, changed=True, forward=True, case=False,
                   word=False, regexp=False):
         """Find text."""
+        # Highlighted results are not cleared by Qt before a new search, so we
+        # need to do this manually
+        if changed:
+            self.clear_found_results()
+
         if not WEBENGINE:
             findflag = QWebEnginePage.FindWrapsAroundDocument
         else:
             findflag = QWebEnginePage.FindFlag(0)
 
         if not forward:
-            findflag = findflag | QWebEnginePage.FindBackward
+            findflag = findflag | QWebEnginePage.FindFlag.FindBackward
         if case:
-            findflag = findflag | QWebEnginePage.FindCaseSensitively
+            findflag = findflag | QWebEnginePage.FindFlag.FindCaseSensitively
 
         return self.findText(text, findflag)
+
+    def clear_found_results(self):
+        # Clear found results
+        self.findText("")
+
+        # Clear selected text
+        self.page().runJavaScript("window.getSelection()?.removeAllRanges();")
 
     def get_selected_text(self):
         """Return text selected by current text cursor"""
@@ -265,7 +285,7 @@ class WebView(QWebEngineView, SpyderWidgetMixin):
     def get_number_matches(self, pattern, source_text='', case=False,
                            regexp=False, word=False):
         """Get the number of matches for the searched text."""
-        pattern = to_text_string(pattern)
+        pattern = str(pattern)
         if not pattern:
             return 0
         if not regexp:
@@ -273,10 +293,9 @@ class WebView(QWebEngineView, SpyderWidgetMixin):
         if not source_text:
             if WEBENGINE:
                 self.page().toPlainText(self.set_source_text)
-                source_text = to_text_string(self.source_text)
+                source_text = str(self.source_text)
             else:
-                source_text = to_text_string(
-                        self.page().mainFrame().toPlainText())
+                source_text = str(self.page().mainFrame().toPlainText())
 
         if word:  # match whole words only
             pattern = r'\b{pattern}\b'.format(pattern=pattern)
@@ -352,7 +371,7 @@ class WebView(QWebEngineView, SpyderWidgetMixin):
         import webbrowser
         # See: spyder-ide/spyder#9849
         try:
-            webbrowser.open(to_text_string(self.url().toString()))
+            webbrowser.open(str(self.url().toString()))
         except ValueError:
             pass
 
@@ -370,9 +389,9 @@ class WebView(QWebEngineView, SpyderWidgetMixin):
         https://bugreports.qt.io/browse/QTBUG-52999
         """
         if WEBENGINE:
-            super(WebView, self).setHtml(html, baseUrl)
+            super().setHtml(html, baseUrl)
         else:
-            super(WebView, self).setHtml(html, baseUrl)
+            super().setHtml(html, baseUrl)
 
         # This is required to catch an error with PyQt 5.9, for which
         # it seems this functionality is not working.
@@ -413,6 +432,17 @@ class WebView(QWebEngineView, SpyderWidgetMixin):
                 self.sig_focus_in_event.emit()
             elif event.type() == QEvent.FocusOut:
                 self.sig_focus_out_event.emit()
+
+        if (
+            event.type() == QEvent.Wheel
+            and event.modifiers() & Qt.ControlModifier
+            and (
+                self.get_conf("disable_zoom_mouse", section="main")
+                or self._disable_zoom_with_mouse
+            )
+        ):
+            return True
+
         return super().eventFilter(widget, event)
 
 
@@ -507,7 +537,7 @@ class WebBrowser(QWidget):
 
     def go_to(self, url_or_text):
         """Go to page *address*"""
-        if is_text_string(url_or_text):
+        if isinstance(url_or_text, str):
             url = QUrl(url_or_text)
         else:
             url = url_or_text
@@ -525,7 +555,7 @@ class WebBrowser(QWidget):
 
     def url_combo_activated(self, valid):
         """Load URL from combo box first item"""
-        text = to_text_string(self.url_combo.currentText())
+        text = str(self.url_combo.currentText())
         self.go_to(self.text_to_url(text))
 
     def load_finished(self, ok):
@@ -559,18 +589,22 @@ class FrameWebView(QFrame):
     """
     linkClicked = Signal(QUrl)
 
-    def __init__(self, parent, handle_links=True):
+    def __init__(
+        self,
+        parent,
+        handle_links=True,
+        show_border=True,
+        disable_zoom_with_mouse=False,
+    ):
         super().__init__(parent)
 
         self._webview = WebView(
             self,
             handle_links=handle_links,
-            class_parent=parent
+            class_parent=parent,
+            disable_zoom_with_mouse=disable_zoom_with_mouse,
         )
-        self._webview.sig_focus_in_event.connect(
-            lambda: self._apply_stylesheet(focus=True))
-        self._webview.sig_focus_out_event.connect(
-            lambda: self._apply_stylesheet(focus=False))
+        self._devtools_view = None
 
         layout = QHBoxLayout()
         layout.addWidget(self._webview)
@@ -584,8 +618,16 @@ class FrameWebView(QFrame):
             else:
                 self._webview.linkClicked.connect(self.linkClicked)
 
+        if show_border:
+            self._webview.sig_focus_in_event.connect(
+                lambda: self._apply_stylesheet(focus=True)
+            )
+            self._webview.sig_focus_out_event.connect(
+                lambda: self._apply_stylesheet(focus=False)
+            )
+
     def __getattr__(self, name):
-        if name == '_webview':
+        if name in ["_webview", "setup"]:
             return super().__getattr__(name)
 
         if hasattr(self._webview, name):
@@ -596,6 +638,10 @@ class FrameWebView(QFrame):
     @property
     def web_widget(self):
         return self._webview
+
+    def setup(self):
+        self._webview.setup()
+        self._webview.inspect_action.triggered.connect(self._show_devtools)
 
     def _apply_stylesheet(self, focus=False):
         """Apply stylesheet according to the current focus."""
@@ -613,6 +659,30 @@ class FrameWebView(QFrame):
         )
 
         self.setStyleSheet(css.toString())
+
+    def _show_devtools(self):
+        """
+        Show Chromium developer tools.
+
+        This only works in development mode, i.e. when starting Spyder from
+        bootstrap.py
+        """
+        if WEBENGINE and self._devtools_view is None:
+            self._devtools_view = QWebEngineView(self)
+            self._webview.page().setDevToolsPage(self._devtools_view.page())
+            self._devtools_view.setMinimumWidth(450)
+            self._devtools_view.page().windowCloseRequested.connect(
+                self._hide_devtools
+            )
+            self.layout().addWidget(self._devtools_view)
+            self._devtools_view.show()
+
+    def _hide_devtools(self):
+        """Show Chromium developer tools."""
+        if self._devtools_view is not None:
+            self._devtools_view.hide()
+            self._devtools_view.deleteLater()
+            self._devtools_view = None
 
 
 def test():

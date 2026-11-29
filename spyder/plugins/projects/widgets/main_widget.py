@@ -13,31 +13,34 @@ from contextlib import contextmanager
 import logging
 import os
 import os.path as osp
+import re
 import pathlib
 import shutil
 
 # Third party imports
+from lsprotocol import types as lsp
 from qtpy.compat import getexistingdirectory
 from qtpy.QtCore import Qt, Signal, Slot
 from qtpy.QtWidgets import (
     QHBoxLayout, QInputDialog, QLabel, QMessageBox, QVBoxLayout, QWidget)
 
 # Local imports
+from spyder.api.config.decorators import on_conf_change
 from spyder.api.exceptions import SpyderAPIError
 from spyder.api.translations import _
 from spyder.api.widgets.main_widget import PluginMainWidget
 from spyder.config.base import (
     get_home_dir, get_project_config_folder, running_under_pytest)
 from spyder.config.utils import EDIT_EXTENSIONS
-from spyder.plugins.completion.api import (
-    CompletionRequestTypes, FileChangeType)
-from spyder.plugins.completion.decorators import (
-    class_register, handles, request)
 from spyder.plugins.explorer.api import DirViewActions
+from spyder.plugins.languageservices.api.uri import path_as_uri
 from spyder.plugins.projects.api import (
     BaseProjectType, EmptyProject, WORKSPACE)
 from spyder.plugins.projects.utils.watcher import WorkspaceWatcher
-from spyder.plugins.projects.widgets.projectdialog import ProjectDialog
+from spyder.plugins.projects.widgets.projectdialog import (
+    is_writable,
+    ProjectDialog,
+)
 from spyder.plugins.projects.widgets.projectexplorer import (
     ProjectExplorerTreeWidget)
 from spyder.plugins.switcher.utils import get_file_icon, shorten_paths
@@ -45,7 +48,6 @@ from spyder.utils import encoding
 from spyder.utils.misc import getcwd_or_home
 from spyder.utils.programs import find_program
 from spyder.utils.workers import WorkerManager
-from spyder.widgets.helperwidgets import PaneEmptyWidget
 
 
 # For logging
@@ -76,11 +78,24 @@ class RecentProjectsMenuSections:
     Extras = 'extras_section'
 
 
+class ProjectsOptionsMenuActions:
+    SearchInSwitcher = "search_in_switcher"
+
+
 # ---- Main widget
 # -----------------------------------------------------------------------------
-@class_register
 class ProjectExplorerWidget(PluginMainWidget):
     """Project explorer main widget."""
+
+    # ---- PluginMainWidget API
+    # -------------------------------------------------------------------------
+    SHOW_MESSAGE_WHEN_EMPTY = True
+    IMAGE_WHEN_EMPTY = "projects"
+    MESSAGE_WHEN_EMPTY = _("No project opened")
+    DESCRIPTION_WHEN_EMPTY = _(
+        "Create one using the menu entry Projects > New project."
+    )
+    HELP_URL = "https://docs.spyder-ide.org/current/panes/projects"
 
     # ---- Constants
     # -------------------------------------------------------------------------
@@ -143,16 +158,17 @@ class ProjectExplorerWidget(PluginMainWidget):
     sig_restart_console_requested = Signal()
     """This signal is emitted to request restarting the IPython console."""
 
-    sig_broadcast_notification_requested = Signal(str, dict)
+    sig_workspace_notification_requested = Signal(str, object)
     """
-    This signal is emitted to request that the Completions plugin broadcast
-    a notification.
+    This signal is emitted to request that the language services plugin
+    process a workspace notification.
 
     Parameters
     ----------
     method: str
-        Method name to broadcast.
-    params: dict
+        ``workspace/didChangeWorkspaceFolders`` or
+        ``workspace/didChangeWatchedFiles``.
+    params: DidChangeWorkspaceFoldersParams or DidChangeWatchedFilesParams
         Parameters of the notification.
     """
 
@@ -170,7 +186,7 @@ class ProjectExplorerWidget(PluginMainWidget):
         self._project_types = OrderedDict()
         self.current_active_project = None
         self.latest_project = None
-        self.completions_available = False
+        self.language_services_available = False
         self._fzf = find_program('fzf')
         self._default_switcher_paths = []
 
@@ -178,16 +194,9 @@ class ProjectExplorerWidget(PluginMainWidget):
         self.treewidget = ProjectExplorerTreeWidget(self, self.show_hscrollbar)
         self.treewidget.setup()
         self.treewidget.setup_view()
-        self.treewidget.hide()
         self.treewidget.sig_open_file_requested.connect(
             self.sig_open_file_requested)
-
-        self.pane_empty = PaneEmptyWidget(
-            self,
-            "projects",
-            _("No project opened"),
-            _("Create one using the menu entry Projects > New project.")
-        )
+        self.set_content_widget(self.treewidget)
 
         # -- Watcher
         self.watcher = WorkspaceWatcher(self)
@@ -209,10 +218,6 @@ class ProjectExplorerWidget(PluginMainWidget):
         self.sig_project_closed.connect(lambda p: self._clear_switcher_paths())
 
         # -- Layout
-        layout = QVBoxLayout()
-        layout.addWidget(self.pane_empty)
-        layout.addWidget(self.treewidget)
-        self.setLayout(layout)
         self.setMinimumWidth(200)
 
         # Initial setup
@@ -257,7 +262,7 @@ class ProjectExplorerWidget(PluginMainWidget):
 
         self.max_recent_action = self.create_action(
             ProjectsActions.MaxRecent,
-            text=_("Maximum number of recent projects..."),
+            text=_("Maximum number of recent projects"),
             icon=self.create_icon("transparent"),
             triggered=self.change_max_recent_projects)
 
@@ -269,20 +274,33 @@ class ProjectExplorerWidget(PluginMainWidget):
         self.recent_project_menu.aboutToShow.connect(self._setup_menu_actions)
         self._setup_menu_actions()
 
+        # We need to give users a way to disable searching files in the
+        # switcher because in some situations it introduces delays in the
+        # switcher or Spyder itself.
+        # Fixes spyder-ide/spyder#22641
+        search_in_switcher_action = self.create_action(
+            ProjectsOptionsMenuActions.SearchInSwitcher,
+            text=_("Search project files in the switcher"),
+            toggled=True,
+            option='search_files_in_switcher',
+        )
+
         # Add some DirView actions to the Options menu for easy access.
-        menu = self.get_options_menu()
         hidden_action = self.get_action(DirViewActions.ToggleHiddenFiles)
         single_click_action = self.get_action(DirViewActions.ToggleSingleClick)
 
-        for action in [hidden_action, single_click_action]:
+        # Options menu
+        menu = self.get_options_menu()
+        for action in [
+            hidden_action,
+            single_click_action,
+            search_in_switcher_action,
+        ]:
             self.add_item_to_menu(
                 action,
                 menu=menu,
-                section=ProjectExplorerOptionsMenuSections.Main)
-
-    def set_pane_empty(self):
-        self.treewidget.hide()
-        self.pane_empty.show()
+                section=ProjectExplorerOptionsMenuSections.Main
+            )
 
     def update_actions(self):
         pass
@@ -297,7 +315,7 @@ class ProjectExplorerWidget(PluginMainWidget):
         """Create new project."""
         self._unmaximize()
 
-        dlg = ProjectDialog(self, project_types=self.get_project_types())
+        dlg = ProjectDialog(self)
         result = dlg.exec_()
         data = dlg.project_data
         root_path = data.get("root_path", None)
@@ -306,7 +324,6 @@ class ProjectExplorerWidget(PluginMainWidget):
         if result:
             logger.debug(f'Creating a project at {root_path}')
             self.create_project(root_path, project_type_id=project_type)
-            dlg.close()
 
     def create_project(self, root_path, project_type_id=EmptyProject.ID):
         """Create a new project."""
@@ -351,11 +368,29 @@ class ProjectExplorerWidget(PluginMainWidget):
             path = encoding.to_unicode_from_fs(path)
             if not self.is_valid_project(path):
                 if path:
-                    QMessageBox.critical(
+                    buttons = QMessageBox.Yes | QMessageBox.No
+                    answer = QMessageBox.warning(
                         self,
-                        _('Error'),
-                        _("<b>%s</b> is not a Spyder project!") % path,
+                        _("Warning"),
+                        _("<b>%s</b> is not a Spyder project.<br><br>"
+                          "Do you want to create a project in this "
+                          "location?") % path,
+                        buttons
                     )
+
+                    if answer == QMessageBox.Yes:
+                        valid = self._is_valid_location(path)
+                        if valid[0]:
+                            self.create_project(path)
+                        else:
+                            QMessageBox.critical(
+                                self,
+                                _("Error"),
+                                _(
+                                    "It was not possible to create a project "
+                                    "in <b>{}</b>. The reason is:<br><br>{}"
+                                ).format(path, valid[1])
+                            )
                 return
         else:
             path = encoding.to_unicode_from_fs(path)
@@ -372,6 +407,8 @@ class ProjectExplorerWidget(PluginMainWidget):
                 root_path=path,
                 parent_plugin=project_type_class._PARENT_PLUGIN,
             )
+
+        watcher_options = self._get_watcher_options(project_type)
 
         if self.current_active_project is None:
             # A project was not open before
@@ -407,7 +444,7 @@ class ProjectExplorerWidget(PluginMainWidget):
             else:
                 self.sig_project_loaded.emit(path)
 
-        self.watcher.start(path)
+        self.watcher.start(path, **watcher_options)
 
         if restart_console:
             self.sig_restart_console_requested.emit()
@@ -691,31 +728,32 @@ class ProjectExplorerWidget(PluginMainWidget):
     # -------------------------------------------------------------------------
     def start_workspace_services(self):
         """Enable LSP workspace functionality."""
-        self.completions_available = True
+        self.language_services_available = True
         if self.current_active_project:
             path = self.get_active_project_path()
             self.notify_project_open(path)
 
     def stop_workspace_services(self):
         """Disable LSP workspace functionality."""
-        self.completions_available = False
+        self.language_services_available = False
 
-    def emit_request(self, method, params, requires_response):
-        """Send request/notification/response to all LSP servers."""
-        params['requires_response'] = requires_response
-        params['response_instance'] = self
-        self.sig_broadcast_notification_requested.emit(method, params)
+    def _notify_workspace(self, method, params):
+        """Emit a workspace notification while services are available."""
+        if self.language_services_available:
+            self.sig_workspace_notification_requested.emit(method, params)
 
-    @Slot(str, dict)
-    def handle_response(self, method, params):
-        """Method dispatcher for LSP requests."""
-        if method in self.handler_registry:
-            handler_name = self.handler_registry[method]
-            handler = getattr(self, handler_name)
-            handler(params)
+    def _notify_watched_files(self, *changes):
+        """Send ``(path, FileChangeType)`` pairs as a watched file changes."""
+        self._notify_workspace(
+            lsp.WORKSPACE_DID_CHANGE_WATCHED_FILES,
+            lsp.DidChangeWatchedFilesParams(
+                changes=[
+                    lsp.FileEvent(uri=path_as_uri(path), type=kind)
+                    for path, kind in changes
+                ]
+            ),
+        )
 
-    @request(method=CompletionRequestTypes.WORKSPACE_WATCHED_FILES_UPDATE,
-             requires_response=False)
     @Slot(str, bool)
     def file_created(self, src_file, is_dir):
         """Notify LSP server about file creation."""
@@ -725,17 +763,9 @@ class ProjectExplorerWidget(PluginMainWidget):
         if is_dir:
             return
 
-        params = {
-            'params': [{
-                'file': src_file,
-                'kind': FileChangeType.CREATED
-            }]
-        }
-        return params
+        self._notify_watched_files((src_file, lsp.FileChangeType.Created))
 
     @Slot(str, str, bool)
-    @request(method=CompletionRequestTypes.WORKSPACE_WATCHED_FILES_UPDATE,
-             requires_response=False)
     def file_moved(self, src_file, dest_file, is_dir):
         """Notify LSP server about a file that is moved."""
         self._update_default_switcher_paths()
@@ -743,24 +773,11 @@ class ProjectExplorerWidget(PluginMainWidget):
         if is_dir:
             return
 
-        deletion_entry = {
-            'file': src_file,
-            'kind': FileChangeType.DELETED
-        }
+        self._notify_watched_files(
+            (dest_file, lsp.FileChangeType.Created),
+            (src_file, lsp.FileChangeType.Deleted),
+        )
 
-        addition_entry = {
-            'file': dest_file,
-            'kind': FileChangeType.CREATED
-        }
-
-        entries = [addition_entry, deletion_entry]
-        params = {
-            'params': entries
-        }
-        return params
-
-    @request(method=CompletionRequestTypes.WORKSPACE_WATCHED_FILES_UPDATE,
-             requires_response=False)
     @Slot(str, bool)
     def file_deleted(self, src_file, is_dir):
         """Notify LSP server about file deletion."""
@@ -769,64 +786,41 @@ class ProjectExplorerWidget(PluginMainWidget):
         if is_dir:
             return
 
-        params = {
-            'params': [{
-                'file': src_file,
-                'kind': FileChangeType.DELETED
-            }]
-        }
-        return params
+        self._notify_watched_files((src_file, lsp.FileChangeType.Deleted))
 
-    @request(method=CompletionRequestTypes.WORKSPACE_WATCHED_FILES_UPDATE,
-             requires_response=False)
     @Slot(str, bool)
     def file_modified(self, src_file, is_dir):
         """Notify LSP server about file modification."""
         if is_dir:
             return
 
-        params = {
-            'params': [{
-                'file': src_file,
-                'kind': FileChangeType.CHANGED
-            }]
-        }
-        return params
+        self._notify_watched_files((src_file, lsp.FileChangeType.Changed))
 
-    @request(method=CompletionRequestTypes.WORKSPACE_FOLDERS_CHANGE,
-             requires_response=False)
+    @staticmethod
+    def _workspace_folders_params(added=(), removed=()):
+        def folder(path):
+            return lsp.WorkspaceFolder(uri=path_as_uri(path), name=path)
+
+        return lsp.DidChangeWorkspaceFoldersParams(
+            event=lsp.WorkspaceFoldersChangeEvent(
+                added=[folder(p) for p in added],
+                removed=[folder(p) for p in removed],
+            )
+        )
+
     def notify_project_open(self, path):
         """Notify LSP server about project path availability."""
-        params = {
-            'folder': path,
-            'instance': self,
-            'kind': 'addition'
-        }
-        return params
+        self._notify_workspace(
+            lsp.WORKSPACE_DID_CHANGE_WORKSPACE_FOLDERS,
+            self._workspace_folders_params(added=[path]),
+        )
 
-    @request(method=CompletionRequestTypes.WORKSPACE_FOLDERS_CHANGE,
-             requires_response=False)
     def notify_project_close(self, path):
         """Notify LSP server to unregister project path."""
-        params = {
-            'folder': path,
-            'instance': self,
-            'kind': 'deletion'
-        }
-        return params
-
-    @handles(CompletionRequestTypes.WORKSPACE_APPLY_EDIT)
-    @request(method=CompletionRequestTypes.WORKSPACE_APPLY_EDIT,
-             requires_response=False)
-    def handle_workspace_edit(self, params):
-        """Apply edits to multiple files and notify server about success."""
-        edits = params['params']
-        response = {
-            'applied': False,
-            'error': 'Not implemented',
-            'language': edits['language']
-        }
-        return response
+        self._notify_workspace(
+            lsp.WORKSPACE_DID_CHANGE_WORKSPACE_FOLDERS,
+            self._workspace_folders_params(removed=[path]),
+        )
 
     # ---- Private API
     # -------------------------------------------------------------------------
@@ -844,13 +838,16 @@ class ProjectExplorerWidget(PluginMainWidget):
 
     def _clear(self):
         """Show an empty view"""
-        self.treewidget.hide()
-        self.pane_empty.show()
+        if self.get_conf("show_message_when_panes_are_empty", section="main"):
+            super().show_empty_message()
+        else:
+            # This removes the widget's contents to show an empty pane
+            self.treewidget.set_root_path("")
 
     def _setup_project(self, directory):
         """Setup project"""
-        self.pane_empty.hide()
-        self.treewidget.show()
+        if self.get_conf("show_message_when_panes_are_empty", section="main"):
+            self.show_content_widget()
 
         # Setup the directory shown by the tree
         self._set_project_dir(directory)
@@ -860,6 +857,26 @@ class ProjectExplorerWidget(PluginMainWidget):
         if self.get_plugin().main:
             self.sig_unmaximize_plugin_requested[object].emit(
                 self.get_plugin()
+            )
+
+    def _get_watcher_options(self, project):
+        """Get the watcher options, with the project's taking precedence."""
+        follow_gitignore = project.get_option("follow_gitignore", default=None)
+        if follow_gitignore is None:
+            follow_gitignore = self.get_conf("follow_gitignore")
+
+        folders_to_ignore = project.get_option("folders_to_ignore", default=[])
+
+        return dict(
+            follow_gitignore=follow_gitignore,
+            folders_to_ignore=folders_to_ignore,
+        )
+
+    @on_conf_change(option="follow_gitignore")
+    def _on_follow_gitignore_changed(self, value):
+        if self.current_active_project is not None:
+            self.watcher.update_options(
+                **self._get_watcher_options(self.current_active_project)
             )
 
     def _load_project_type_class(self, path):
@@ -1021,6 +1038,28 @@ class ProjectExplorerWidget(PluginMainWidget):
                 "pdb_prevent_closing", pdb_prevent_closing, section="debugger"
             )
 
+    def _is_valid_location(self, location: str):
+        valid = True
+        reason = ""
+        if not location:
+            reason = _("No directory was selected")
+            valid = False
+        elif not osp.isdir(location):
+            reason = _("The directory doesn't exist")
+            valid = False
+        elif not is_writable(location):
+            reason = _("The directory is not writable")
+            valid = False
+        elif os.name == "nt" and any(
+            [re.search(r":", part) for part in pathlib.Path(location).parts[1:]]
+        ):
+            # Prevent creating a project in directory with colons.
+            # Fixes spyder-ide/spyder#16942
+            reason = _("The project directory can't contain ':'")
+            valid = False
+
+        return (valid, reason)
+
     # ---- Private API for the Switcher
     # -------------------------------------------------------------------------
     def _call_fzf(self, search_text=""):
@@ -1034,7 +1073,11 @@ class ProjectExplorerWidget(PluginMainWidget):
             The search text to pass to fzf.
         """
         project_path = self.get_active_project_path()
-        if self._fzf is None or project_path is None:
+        if (
+            not self.get_conf("search_files_in_switcher")
+            or self._fzf is None
+            or project_path is None
+        ):
             return
 
         self._worker_manager.terminate_all()
@@ -1059,10 +1102,18 @@ class ProjectExplorerWidget(PluginMainWidget):
         # List of results with absolute path
         if relative_path_list != ['']:
             project_path = self.get_active_project_path()
-            result_list = [
-                osp.normpath(os.path.join(project_path, path))
-                for path in relative_path_list
-            ]
+
+            # If Spyder is closed while a project is loaded at startup,
+            # project_path can become None. So, we need to check for that
+            # possibility.
+            # Fixes spyder-ide/spyder#25636
+            if project_path is not None:
+                result_list = [
+                    osp.normpath(os.path.join(project_path, path))
+                    for path in relative_path_list
+                ]
+            else:
+                result_list = []
         else:
             result_list = []
 
@@ -1132,6 +1183,18 @@ class ProjectExplorerWidget(PluginMainWidget):
         """Update default paths to be shown in the switcher."""
         self._default_switcher_paths = []
         self._call_fzf()
+
+    @on_conf_change(option="search_files_in_switcher")
+    def _on_search_files_in_switcher_changed(self, value):
+        """
+        Actions to take when users enable/disable searching files in the
+        switcher.
+        """
+        if value:
+            self._update_default_switcher_paths()
+        else:
+            self._clear_switcher_paths()
+
 
 # =============================================================================
 # Tests

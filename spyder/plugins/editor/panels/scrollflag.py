@@ -11,16 +11,17 @@ Scroll flag panel for the editor.
 # Standard library imports
 import logging
 from math import ceil
+import os
 import sys
 
 # Third party imports
+from lsprotocol import types as lsp
 from qtpy.QtCore import QSize, Qt, QThread
 from qtpy.QtGui import QColor, QCursor, QPainter
 from qtpy.QtWidgets import QApplication, QStyle, QStyleOptionSlider
 from superqt.utils import qdebounced
 
 # Local imports
-from spyder.plugins.completion.api import DiagnosticSeverity
 from spyder.plugins.editor.api.panel import Panel
 from spyder.plugins.editor.utils.editor import is_block_safe
 
@@ -34,10 +35,24 @@ REFRESH_RATE = 1000
 # Maximum number of flags to paint in a file
 MAX_FLAGS = 1000
 
+_cfbundleid = os.getenv("__CFBundleIdentifier", "")
+
 
 class ScrollFlagArea(Panel):
     """Source code editor's scroll flag area"""
-    WIDTH = 24 if sys.platform == 'darwin' else 12
+
+    WIDTH = 12
+    if (
+        sys.platform == "darwin"
+        and not _cfbundleid.startswith("org.spyder-ide")
+    ):
+        # Increase width of scroll flag area on macOS when not launched from
+        # an application bundle so that it is not hidden by the scroll bars.
+        # Expects "AppleShowScrollBars Always" to be written to defaults for
+        # the application bundle ID. spyder-ide/spyder#13118
+        # the application bundle ID.
+        # See spyder-ide/spyder#13118
+        WIDTH = 24
     FLAGS_DX = 4
     FLAGS_DY = 2
 
@@ -52,6 +67,8 @@ class ScrollFlagArea(Panel):
         self._range_indicator_is_visible = False
         self._alt_key_is_down = False
         self._ctrl_key_is_down = False
+        self._shift_key_is_down = False
+        self._meta_key_is_down = False
 
         self._slider_range_color = QColor(Qt.gray)
         self._slider_range_color.setAlphaF(.85)
@@ -60,6 +77,9 @@ class ScrollFlagArea(Panel):
 
         # Dictionary with flag lists
         self._dict_flag_list = {}
+
+        # Keep track if todo markers are enabled.
+        self.todo_enabled = True
 
         # Thread to update flags on it.
         self._update_flags_thread = QThread(None)
@@ -86,8 +106,8 @@ class ScrollFlagArea(Panel):
         editor.sig_focus_changed.connect(self.update)
         editor.sig_key_pressed.connect(self.keyPressEvent)
         editor.sig_key_released.connect(self.keyReleaseEvent)
-        editor.sig_alt_left_mouse_pressed.connect(self.mousePressEvent)
-        editor.sig_alt_mouse_moved.connect(self.mouseMoveEvent)
+        editor.sig_scrollflag_shortcut_click.connect(self.mousePressEvent)
+        editor.sig_scrollflag_shortcut_move.connect(self.mouseMoveEvent)
         editor.sig_leave_out.connect(self.update)
         editor.sig_flags_changed.connect(self.update_flags)
         editor.sig_theme_colors_changed.connect(self.update_flag_colors)
@@ -139,14 +159,20 @@ class ScrollFlagArea(Panel):
     def _update_flags(self):
         """Update flags list."""
         editor = self.editor
-        block = editor.document().firstBlock()
+
+        # Prevent an error when editor is removed while updating flags
+        try:
+            block = editor.document().firstBlock()
+        except RuntimeError:
+            return
+
         while block.isValid():
             # Parse all lines in the file looking for something to flag.
             data = block.userData()
             if data:
                 if data.code_analysis:
                     for _, _, severity, _ in data.code_analysis:
-                        if severity == DiagnosticSeverity.ERROR:
+                        if severity == lsp.DiagnosticSeverity.Error:
                             flag_type = 'error'
                             break
                     else:
@@ -229,17 +255,16 @@ class ScrollFlagArea(Panel):
         }
         dict_flag_lists.update(self._dict_flag_list)
 
-        # The ability to reverse dictionaries was added in Python 3.8.
-        # Fixes spyder-ide/spyder#21286
-        if sys.version_info[:2] > (3, 7):
-            # This is necessary to paint find matches above errors and
-            # warnings.
-            # See spyder-ide/spyder#20970
-            dict_flag_lists_iter = reversed(dict_flag_lists)
-        else:
-            dict_flag_lists_iter = dict_flag_lists
+        # This is necessary to paint find matches above errors and warnings.
+        # See spyder-ide/spyder#20970
+        dict_flag_lists_iter = reversed(dict_flag_lists)
 
         for flag_type in dict_flag_lists_iter:
+            # Don't paint todo's if they are not enabled.
+            # Fixes spyder-ide/spyder#24940.
+            if flag_type == 'todo' and not self.todo_enabled:
+                continue
+
             painter.setBrush(self._facecolors[flag_type])
             painter.setPen(self._edgecolors[flag_type])
             if editor.verticalScrollBar().maximum() == 0:
@@ -282,11 +307,19 @@ class ScrollFlagArea(Panel):
         # Paint the slider range
         if not self._unit_testing:
             modifiers = QApplication.queryKeyboardModifiers()
-            alt = modifiers & Qt.KeyboardModifier.AltModifier
-            ctrl = modifiers & Qt.KeyboardModifier.ControlModifier
         else:
-            alt = self._alt_key_is_down
-            ctrl = self._ctrl_key_is_down
+            modifiers = Qt.KeyboardModifier.NoModifier
+            if self._alt_key_is_down:
+                modifiers |= Qt.KeyboardModifier.AltModifier
+            if self._ctrl_key_is_down:
+                modifiers |= Qt.KeyboardModifier.ControlModifier
+            if self._shift_key_is_down:
+                modifiers |= Qt.KeyboardModifier.ShiftModifier
+            if self._meta_key_is_down:
+                modifiers |= Qt.KeyboardModifier.MetaModifier
+
+        mouse_modifiers = editor.mouse_shortcuts['jump_to_position']
+        modifiers_held = modifiers == mouse_modifiers
 
         if self.slider:
             cursor_pos = self.mapFromGlobal(QCursor().pos())
@@ -297,7 +330,7 @@ class ScrollFlagArea(Panel):
             # determined if the cursor is over the editor or the flag scrollbar
             # because the later gives a wrong result when a mouse button
             # is pressed.
-            if is_over_self or (alt and not ctrl and is_over_editor):
+            if is_over_self or (modifiers_held and is_over_editor):
                 painter.setPen(self._slider_range_color)
                 painter.setBrush(self._slider_range_brush)
                 x, y, width, height = self.make_slider_range(
@@ -334,6 +367,12 @@ class ScrollFlagArea(Panel):
         elif event.key() == Qt.Key.Key_Control:
             self._ctrl_key_is_down = False
             self.update()
+        elif event.key() == Qt.Key.Key_Shift:
+            self._shift_key_is_down = False
+            self.update()
+        elif event.key() == Qt.Key.Key_Meta:
+            self._meta_key_is_down = False
+            self.update()
 
     def keyPressEvent(self, event):
         """Override Qt method"""
@@ -342,6 +381,12 @@ class ScrollFlagArea(Panel):
             self.update()
         elif event.key() == Qt.Key.Key_Control:
             self._ctrl_key_is_down = True
+            self.update()
+        elif event.key() == Qt.Key.Key_Shift:
+            self._shift_key_is_down = True
+            self.update()
+        elif event.key() == Qt.Key.Key_Meta:
+            self._meta_key_is_down = True
             self.update()
 
     def get_vertical_offset(self):
@@ -434,3 +479,7 @@ class ScrollFlagArea(Panel):
         """Toggle scroll flag area visibility"""
         self.enabled = state
         self.setVisible(state)
+
+    def set_todo_enabled(self, state):
+        """Toggle todo flag visibility"""
+        self.todo_enabled = state

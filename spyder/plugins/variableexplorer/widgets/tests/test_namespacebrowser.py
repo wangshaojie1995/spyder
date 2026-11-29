@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 # Third party imports
 from flaky import flaky
+from pandas import DataFrame
 import pytest
 from qtpy.QtCore import Qt, QPoint, QModelIndex
 
@@ -107,7 +108,8 @@ def test_keys_sorted_and_sort_with_large_rows(namespacebrowser, qtbot):
     Test that keys are sorted and sorting works as expected when
     there's a large number of rows.
 
-    This is a regression test for issue spyder-ide/spyder#10702
+    This is a regression test for issues spyder-ide/spyder#10702
+    and spyder-ide/spyder#25439
     """
     browser = namespacebrowser
 
@@ -119,10 +121,7 @@ def test_keys_sorted_and_sort_with_large_rows(namespacebrowser, qtbot):
     )
 
     for i in range(100):
-        if i < 10:
-            var = 'd_0' + str(i)
-        else:
-            var = 'd_' + str(i)
+        var = f"d_{i}"
         variables[var] = (
             {'type': 'int', 'size': 1, 'view': '1', 'python_type': 'int',
              'numpy_type': 'Unknown'}
@@ -138,6 +137,9 @@ def test_keys_sorted_and_sort_with_large_rows(namespacebrowser, qtbot):
     assert model.canFetchMore(QModelIndex())
 
     # Assert keys are sorted
+    # The namespace browser uses natural sorting, so the rows are sorted
+    # d_0, d_1, d_2, d_3, ..., d_9, d_10, d_11, ..., d_99, i even though
+    # strings compare as "d_10" < "d_2" in Python
     assert data(model, 49, 0) == 'd_49'
 
     # Sort
@@ -206,25 +208,23 @@ def test_filtering_with_large_rows(namespacebrowser, qtbot):
 def test_namespacebrowser_plot_with_mute_inline_plotting_true(
         namespacebrowser, qtbot):
     """
-    Test that plotting a list from the namespace browser sends a signal
+    Test that plotting from the namespace browser sends a signal
     with the plot if `mute_inline_plotting` is set to `True`.
     """
     namespacebrowser.set_conf('mute_inline_plotting', True, section='plots')
     namespacebrowser.plots_plugin_enabled = True
-    my_list = [4, 2]
     mock_figure = Mock()
-    mock_axis = Mock()
+    mock_plot_function = Mock()
     mock_png = b'fake png'
 
-    with patch('spyder.pyplot.subplots',
-               return_value=(mock_figure, mock_axis)), \
+    with patch('spyder.pyplot.figure', return_value=mock_figure), \
          patch('IPython.core.pylabtools.print_figure',
                return_value=mock_png) as mock_print_figure, \
          qtbot.waitSignal(namespacebrowser.sig_show_figure_requested) \
              as blocker:
-        namespacebrowser.plot(my_list, 'plot')
+        namespacebrowser.plot(mock_plot_function)
 
-    mock_axis.plot.assert_called_once_with(my_list)
+    mock_plot_function.assert_called_once_with(mock_figure)
     mock_print_figure.assert_called_once_with(
         mock_figure, fmt='png', bbox_inches='tight', dpi=144)
     expected_args = [mock_png, 'image/png', namespacebrowser.shellwidget]
@@ -236,7 +236,7 @@ def test_namespacebrowser_plot_options(namespacebrowser):
     Test that font.size and figure.subplot.bottom in matplotlib.rcParams are
     set to the values from the Spyder preferences when plotting.
     """
-    def check_rc(*args):
+    def plot_function(figure):
         from matplotlib import rcParams
         assert rcParams['font.size'] == 20.5
         assert rcParams['figure.subplot.bottom'] == 0.314
@@ -251,15 +251,12 @@ def test_namespacebrowser_plot_options(namespacebrowser):
     )
 
     mock_figure = Mock()
-    mock_axis = Mock()
     mock_png = b'fake png'
 
-    with patch('spyder.pyplot.subplots',
-               return_value=(mock_figure, mock_axis)), \
+    with patch('spyder.pyplot.figure', return_value=mock_figure), \
          patch('IPython.core.pylabtools.print_figure',
-               return_value=mock_png), \
-         patch.object(mock_axis, 'plot', check_rc):
-        namespacebrowser.plot([4, 2], 'plot')
+               return_value=mock_png):
+        namespacebrowser.plot(plot_function)
 
 
 def test_namespacebrowser_plot_with_mute_inline_plotting_false(namespacebrowser):
@@ -268,16 +265,49 @@ def test_namespacebrowser_plot_with_mute_inline_plotting_false(namespacebrowser)
     `mute_inline_plotting` is set to `False`.
     """
     namespacebrowser.set_conf('mute_inline_plotting', False, section='plots')
-    my_list = [4, 2]
+    mock_plot_function = Mock()
 
-    with patch('spyder.pyplot.figure') as mock_figure, \
-         patch('spyder.pyplot.plot') as mock_plot, \
-         patch('spyder.pyplot.show') as mock_show:
-        namespacebrowser.plot(my_list, 'plot')
+    with patch('spyder.pyplot.figure') as mock_figure:
+        namespacebrowser.plot(mock_plot_function)
 
     mock_figure.assert_called_once_with()
-    mock_plot.assert_called_once_with(my_list)
-    mock_show.assert_called_once_with()
+    mock_plot_function.assert_called_once_with(mock_figure())
+    mock_figure().show.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    'type_name, readonly',
+    [('Polars DataFrame', True), ('DataFrame', False)]
+)
+def test_dataframeeditor_readonly(namespacebrowser, type_name, readonly):
+    """
+    Test that opening a dataframe editor makes the editor read-only for Polarrs
+    dataframes but not for Pandas dataframes.
+    """
+    browser = namespacebrowser
+    browser.set_data(
+        {
+            'df': {
+                'type': type_name,
+                'size': [1, 1],
+                'view': 'Column names: label',
+                'python_type': 'dataframe',
+                'numpy_type': 'Unknown',
+            }
+        }
+    )
+    editor = browser.editor
+    value = DataFrame({'label': [42]})
+    name_to_patch = (
+        'spyder.plugins.variableexplorer.widgets.dataframeeditor'
+        '.DataFrameEditor'
+    )
+    with patch(name_to_patch) as MockDataFrameEditor, patch.object(
+        editor, 'get_value', return_value=value
+    ):
+        editor.delegate.createEditor(None, None, editor.model().index(0, 3))
+
+    assert MockDataFrameEditor.call_args.kwargs['readonly'] == readonly
 
 
 if __name__ == "__main__":

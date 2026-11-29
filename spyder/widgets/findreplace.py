@@ -12,6 +12,7 @@
 # pylint: disable=R0201
 
 # Standard library imports
+from __future__ import annotations
 import re
 import sys
 
@@ -24,8 +25,7 @@ from qtpy.QtWidgets import (QAction, QGridLayout, QHBoxLayout, QLabel,
 
 # Local imports
 from spyder.api.shortcuts import SpyderShortcutsMixin
-from spyder.config.base import _
-from spyder.py3compat import to_text_string
+from spyder.api.translations import _
 from spyder.utils.icon_manager import ima
 from spyder.utils.misc import regexp_error_msg
 from spyder.plugins.editor.utils.editor import TextHelper
@@ -55,7 +55,7 @@ class SearchText(PatternComboBox):
         return QSize(self.recommended_width, AppStyle.FindHeight)
 
 
-class FindReplace(QWidget, SpyderShortcutsMixin):
+class FindReplace(SpyderShortcutsMixin, QWidget):
     """Find widget"""
 
     # For shortcuts
@@ -70,9 +70,16 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
     return_shift_pressed = Signal()
     return_pressed = Signal()
 
-    def __init__(self, parent, enable_replace=False):
+    def __init__(
+        self,
+        parent: QWidget,
+        enable_replace: bool = False,
+        margin_top: int | None = None,
+        margin_bottom: int | None = None,
+    ):
         QWidget.__init__(self, parent)
         SpyderShortcutsMixin.__init__(self)
+
         self.enable_replace = enable_replace
         self.editor = None
         self.is_code_editor = None
@@ -80,9 +87,9 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
         glayout = QGridLayout()
         glayout.setContentsMargins(
             2 * AppStyle.MarginSize,
-            AppStyle.MarginSize,
+            AppStyle.MarginSize if margin_top is None else margin_top,
             2 * AppStyle.MarginSize,
-            0
+            0 if margin_bottom is None else margin_bottom,
         )
         if sys.platform == "darwin":
             # Spacing is too big on Mac, which makes the widget look bad
@@ -304,7 +311,7 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
             key = event.key()
             shift = event.modifiers() & Qt.ShiftModifier
 
-            if key == Qt.Key_Return:
+            if key in (Qt.Key_Return, Qt.Key_Enter):
                 if shift:
                     self.return_shift_pressed.emit()
                 else:
@@ -331,6 +338,7 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
             ("find previous", self.find_previous, parent),
             ('find text', self.show, parent),
             ('replace text', self.show_replace, parent),
+            ('replace all', self.replace_find_all, parent),
             ('hide find and replace', self.hide, self),
         )
 
@@ -372,7 +380,7 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
                     try:
                         cursor = self.editor.textCursor()
                         cursor.select(QTextCursor.WordUnderCursor)
-                        text = to_text_string(cursor.selectedText())
+                        text = str(cursor.selectedText())
                     except AttributeError:
                         # We can't do this for all widgets, e.g. WebView's
                         pass
@@ -452,11 +460,17 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
 
         self.words_button.setVisible(not isinstance(editor, QWebEngineView))
         self.re_button.setVisible(not isinstance(editor, QWebEngineView))
-        self.is_code_editor = isinstance(editor, CodeEditor)
 
         # Disconnect previous connection to highlight matches
         if self.editor is not None and self.is_code_editor:
-            self.editor.textChanged.disconnect(self.update_matches)
+            try:
+                self.editor.textChanged.disconnect(self.update_matches)
+            except RuntimeError:
+                # The previous editor was already deleted, e.g. because its
+                # file was closed after being moved or removed outside Spyder
+                pass
+
+        self.is_code_editor = isinstance(editor, CodeEditor)
 
         # Set current editor
         self.editor = editor
@@ -511,7 +525,7 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
         self.matches_string = ""
         self.messages_action.setVisible(False)
         self.number_matches_text.hide()
-        if self.is_code_editor:
+        if hasattr(self.editor, "clear_found_results"):
             self.editor.clear_found_results()
 
     def find(self, changed=True, forward=True, rehighlight=True,
@@ -522,7 +536,7 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
         # selection. Otherwise we show matching items.
         if multiline_replace_check and self.replace_widgets[0].isVisible():
             sel_text = self.editor.get_selected_text()
-            if len(to_text_string(sel_text).splitlines()) > 1:
+            if len(str(sel_text).splitlines()) > 1:
                 return None
         text = self.search_text.currentText()
         if len(text) == 0:
@@ -536,8 +550,25 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
             case = self.case_button.isChecked()
             word = self.words_button.isChecked()
             regexp = self.re_button.isChecked()
-            found = self.editor.find_text(text, changed, forward, case=case,
-                                          word=word, regexp=regexp)
+
+            number_matches = None
+            if self.is_code_editor:
+                found = self.editor.find_text(
+                    text, changed, forward, case=case, word=word, regexp=regexp
+                )
+            else:
+                self.editor.find_text(
+                    text, changed, forward, case=case, word=word, regexp=regexp
+                )
+
+                # It's not possible to check synchronously if text was found
+                # for web widgets. So we check for number of matches instead in
+                # that case
+                number_matches = self.editor.get_number_matches(
+                    text, case=case, regexp=regexp, word=word
+                )
+
+                found = bool(number_matches)
 
             error_msg = False
             if not found and regexp:
@@ -550,30 +581,36 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
             if error_msg:
                 return
 
-            if self.is_code_editor and found:
-                cursor = QTextCursor(self.editor.textCursor())
-                TextHelper(self.editor).unfold_if_colapsed(cursor)
+            if found:
+                if self.is_code_editor:
+                    cursor = QTextCursor(self.editor.textCursor())
+                    TextHelper(self.editor).unfold_if_colapsed(cursor)
 
-                if rehighlight or not self.editor.found_results:
-                    self.highlight_timer.stop()
-                    if start_highlight_timer:
-                        self.highlight_timer.start()
-                    else:
-                        self.highlight_matches()
+                    if rehighlight or not self.editor.found_results:
+                        self.highlight_timer.stop()
+                        if start_highlight_timer:
+                            self.highlight_timer.start()
+                        else:
+                            self.highlight_matches()
             else:
                 self.clear_matches()
 
-            number_matches = self.editor.get_number_matches(text, case=case,
-                                                            regexp=regexp,
-                                                            word=word)
+            # To not recompute number_matches twice
+            if number_matches is None:
+                number_matches = self.editor.get_number_matches(
+                    text, case=case, regexp=regexp, word=word
+                )
+
             if hasattr(self.editor, 'get_match_number'):
                 match_number = self.editor.get_match_number(text, case=case,
                                                             regexp=regexp,
                                                             word=word)
             else:
                 match_number = 0
+
             self.change_number_matches(current_match=match_number,
                                        total_matches=number_matches)
+
             return found
 
     @Slot()
@@ -581,8 +618,8 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
         """Replace and find."""
         if self.editor is None:
             return
-        replace_text = to_text_string(self.replace_text.currentText())
-        search_text = to_text_string(self.search_text.currentText())
+        replace_text = str(self.replace_text.currentText())
+        search_text = str(self.search_text.currentText())
         re_pattern = None
         case = self.case_button.isChecked()
         re_flags = re.MULTILINE if case else re.IGNORECASE | re.MULTILINE
@@ -599,7 +636,7 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
                 return
 
         # First found
-        seltxt = to_text_string(self.editor.get_selected_text())
+        seltxt = str(self.editor.get_selected_text())
         cmptxt1 = search_text if case else search_text.lower()
         cmptxt2 = seltxt if case else seltxt.lower()
         do_replace = True
@@ -623,7 +660,7 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
                 cursor.removeSelectedText()
                 cursor.insertText(replace_text)
             else:
-                seltxt = to_text_string(cursor.selectedText())
+                seltxt = str(cursor.selectedText())
 
                 # Note: If the selection obtained from an editor spans a line
                 # break, the text will contain a Unicode U+2029 paragraph
@@ -702,8 +739,8 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
     def replace_find_selection(self, focus_replace_text=False):
         """Replace and find in the current selection"""
         if self.editor is not None:
-            replace_text = to_text_string(self.replace_text.currentText())
-            search_text = to_text_string(self.search_text.currentText())
+            replace_text = str(self.replace_text.currentText())
+            search_text = str(self.search_text.currentText())
             case = self.case_button.isChecked()
             word = self.words_button.isChecked()
             re_flags = re.MULTILINE if case else re.IGNORECASE | re.MULTILINE
@@ -728,7 +765,7 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
                 # Do nothing with an invalid regexp
                 return
 
-            selected_text = to_text_string(self.editor.get_selected_text())
+            selected_text = str(self.editor.get_selected_text())
             replacement = re_pattern.sub(replace_text, selected_text)
             if replacement != selected_text:
                 cursor = self.editor.textCursor()
@@ -766,7 +803,7 @@ class FindReplace(QWidget, SpyderShortcutsMixin):
 
     def update_matches(self):
         """Update total number of matches if text has changed in the editor."""
-        if self.isVisible():
+        if self.editor is not None and self.isVisible():
             number_matches = self.editor.get_number_matches(
                 self.search_text.lineEdit().text(),
                 case=self.case_button.isChecked(),

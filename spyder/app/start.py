@@ -6,10 +6,11 @@
 # (see spyder/__init__.py for details)
 # -----------------------------------------------------------------------------
 
-# Remove PYTHONPATH paths from sys.path before other imports to protect against
-# shadowed standard libraries.
 import os
 import sys
+
+# Remove PYTHONPATH paths from sys.path before other imports to protect against
+# shadowed standard libraries.
 if os.environ.get('PYTHONPATH'):
     for path in os.environ['PYTHONPATH'].split(os.pathsep):
         try:
@@ -17,7 +18,11 @@ if os.environ.get('PYTHONPATH'):
         except ValueError:
             pass
 
+# Remove PYTHONEXECUTABLE. See spyder-ide/spyder#24743
+os.environ.pop("PYTHONEXECUTABLE", None)
+
 # Standard library imports
+import contextlib
 import ctypes
 import logging
 import os.path as osp
@@ -40,7 +45,7 @@ root_logger.setLevel(logging.ERROR)
 
 # Prevent a race condition with ZMQ
 # See spyder-ide/spyder#5324.
-import zmq
+import zmq  # noqa
 
 # Load GL library to prevent segmentation faults on some Linux systems
 # See spyder-ide/spyder#3226 and spyder-ide/spyder#3332.
@@ -58,14 +63,6 @@ from spyder.config.base import (get_conf_path, reset_config_files,
                                 running_under_pytest, is_conda_based_app)
 from spyder.utils.conda import get_conda_root_prefix
 from spyder.utils.external import lockfile
-from spyder.py3compat import is_text_string
-
-
-# On macOS conda installations, sys.executable may be a symlink in the
-# application bundle, and therefore should be resolved to the executable in the
-# environment.
-if sys.platform == "darwin" and sys.executable.endswith("MacOS/python"):
-    sys.executable = os.readlink(sys.executable)
 
 # Enforce correct CONDA_EXE environment variable
 # Do not rely on CONDA_PYTHON_EXE or CONDA_PREFIX in case Spyder is started
@@ -104,6 +101,22 @@ if CLI_OPTIONS.conf_dir:
 warnings.filterwarnings("ignore", message="ARC4 has been moved")
 warnings.filterwarnings("ignore", message="TripleDES has been moved")
 
+# Options that control high DPI scaling. A wrong custom scale factor can make
+# Spyder's interface too big or broken to change it back from Preferences, so
+# these are reset by the --reset-hdpi-settings command line option.
+# See spyder-ide/spyder#5396
+HDPI_OPTIONS = [
+    'normal_screen_resolution',
+    'high_dpi_scaling',
+    'high_dpi_custom_scale_factor',
+    'high_dpi_custom_scale_factors',
+]
+
+# File created in the configuration directory by --reset-hdpi-settings to
+# apply the reset again the next time Spyder starts. That's necessary because
+# a running Spyder instance restores its own settings when it saves them.
+HDPI_RESET_FILE = 'reset_hdpi_settings'
+
 
 def send_args_to_spyder(args):
     """
@@ -125,7 +138,7 @@ def send_args_to_spyder(args):
                 client = socket.socket(socket.AF_INET, socket.SOCK_STREAM,
                                        socket.IPPROTO_TCP)
                 client.connect(("127.0.0.1", port))
-                if is_text_string(arg):
+                if isinstance(arg, str):
                     arg = arg.encode('utf-8')
                 client.send(osp.abspath(arg))
                 client.close()
@@ -140,6 +153,95 @@ def send_args_to_spyder(args):
             time.sleep(0.25)
             continue
         break
+
+
+def show_message(text):
+    """
+    Print a message to the terminal or show it in a dialog.
+
+    The dialog is used when there is no console to print to, e.g. when Spyder
+    is started on Windows through a launcher or shortcut without a console.
+    That way users can know if the command line option they used worked.
+
+    Parameters
+    ----------
+    text : str
+        The message to show.
+    """
+    if sys.stdout is not None:
+        print(text)  # spyder: test-skip
+        return
+
+    # Show the dialog with Qt's default scaling, so it can be read even if a
+    # wrong scale factor was set in the environment.
+    os.environ.pop('QT_SCALE_FACTOR', None)
+    os.environ.pop('QT_SCREEN_SCALE_FACTORS', None)
+
+    from qtpy.QtWidgets import QApplication, QMessageBox
+
+    app = QApplication.instance() or QApplication(['Spyder'])  # noqa
+    QMessageBox.information(None, "Spyder", text)
+
+
+def set_hdpi_defaults():
+    """Set the high DPI scaling settings to their default values."""
+    from spyder.config.manager import CONF
+
+    for option in HDPI_OPTIONS:
+        CONF.set('main', option, CONF.get_default('main', option))
+
+
+def reset_hdpi_settings():
+    """
+    Reset the high DPI scaling settings to their default values.
+
+    This allows users to recover from a scale factor that makes Spyder
+    unusable without having to reset all their preferences with ``--reset``.
+    Spyder is not started afterwards, so this is not done again when Spyder
+    restarts itself with its initial command line options.
+
+    Returns
+    -------
+    int
+        Exit code, which is always 0.
+
+    Notes
+    -----
+    Spyder could be running with the wrong scale factor while this is done,
+    and it would restore that value when it saves its configuration (e.g. when
+    it's closed). That's why the reset is also requested for the next time
+    Spyder starts, which is handled by ``apply_pending_hdpi_reset``.
+
+    If another Spyder instance is started before the one with the wrong scale
+    factor is closed, the reset is applied by that new instance instead. In
+    that case, it needs to be done again after closing all Spyder windows.
+    """
+    set_hdpi_defaults()
+
+    with open(get_conf_path(HDPI_RESET_FILE), 'w'):
+        pass
+
+    show_message(
+        "High DPI settings were reset to their defaults. If Spyder is open, "
+        "please close all its windows and start it again."
+    )
+    return 0
+
+
+def apply_pending_hdpi_reset():
+    """
+    Apply a high DPI settings reset requested with ``--reset-hdpi-settings``.
+
+    The reset is applied if it was requested since Spyder was last started.
+    This needs to be called before the scale factor is applied at startup.
+    """
+    reset_file = get_conf_path(HDPI_RESET_FILE)
+    if osp.isfile(reset_file):
+        set_hdpi_defaults()
+
+        # Another instance started at the same time could have removed it
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(reset_file)
 
 
 def main():
@@ -159,10 +261,55 @@ def main():
         reset_config_files()
         return
 
+    # Reset high DPI settings and exit. This needs to be done before the args
+    # are saved for restarts and the scale factor is set below.
+    # See spyder-ide/spyder#5396
+    if options.reset_hdpi_settings:
+        if options.safe_mode:
+            show_message(
+                "--reset-hdpi-settings has no effect with --safe-mode "
+                "because it uses a temporary configuration directory."
+            )
+            return 1
+        return reset_hdpi_settings()
+
     from spyder.config.manager import CONF
+    from spyder.utils.theme_manager import THEME_MANAGER
+
+    # Apply a high DPI settings reset requested while Spyder was open. This
+    # needs to be done before the scale factor is set below.
+    # See spyder-ide/spyder#5396
+    apply_pending_hdpi_reset()
 
     # Store variable to be used in self.restart (restart spyder instance)
     os.environ['SPYDER_ARGS'] = str(sys.argv[1:])
+
+    # Export only the selected theme to config early to ensure colors are
+    # available before any editor widgets are created (fixes first-run color
+    # issues).
+    # Don't export all themes at startup as it loads all theme resources
+    # unnecessarily.
+    try:
+        # Get the selected theme and export only that one
+        selected = CONF.get(
+            'appearance', 'selected', default='spyder_themes.spyder/dark'
+        )
+        resolved = THEME_MANAGER.canonical_theme_variant_id(selected)
+        if resolved != selected:
+            CONF.set('appearance', 'selected', resolved)
+
+        selected = resolved
+        if '/' in selected:
+            theme_name, ui_mode = selected.rsplit('/', 1)
+            # Only fill missing syntax keys; do not overwrite user overrides
+            THEME_MANAGER.export_theme_to_config(
+                theme_name, ui_mode, replace=False
+            )
+    except Exception as e:
+        # Don't fail startup if theme export fails, but print message
+        print(
+            f"Failed to export selected theme to config during startup: {e}"
+        )
 
     #==========================================================================
     # Proper high DPI scaling is available in Qt >= 5.6.0. This attribute must
@@ -230,7 +377,7 @@ def main():
         sys.stdout.write('\nconfig:' + '\n')
         for path in reversed(get_conf_paths()):
             sys.stdout.write('\t' + path + '\n')
-        sys.stdout.write('\n' )
+        sys.stdout.write('\n')
         return
 
     if (CONF.get('main', 'single_instance') and not options.new_instance
@@ -238,7 +385,7 @@ def main():
         # Minimal delay (0.1-0.2 secs) to avoid that several
         # instances started at the same time step in their
         # own foots while trying to create the lock file
-        time.sleep(random.randrange(1000, 2000, 90)/10000.)
+        time.sleep(random.randrange(1000, 2000, 90) / 10000.)
 
         # Lock file creation
         lock_file = get_conf_path('spyder.lock')
@@ -300,4 +447,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

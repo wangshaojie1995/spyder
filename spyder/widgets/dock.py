@@ -25,7 +25,7 @@ from spyder.utils.stylesheet import (
 # =============================================================================
 # Tab filter
 # =============================================================================
-class TabFilter(QObject, SpyderConfigurationAccessor):
+class TabFilter(SpyderConfigurationAccessor, QObject):
     """Filter event attached to each DockWidget QTabBar."""
 
     CONF_SECTION = 'main'
@@ -176,7 +176,7 @@ class DockTitleBar(QWidget):
     """
 
     def __init__(self, parent):
-        super(DockTitleBar, self).__init__(parent)
+        super().__init__(parent)
 
         button_size = QSize(20, 20)
 

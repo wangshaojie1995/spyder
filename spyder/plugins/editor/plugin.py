@@ -6,11 +6,16 @@
 
 """Editor Plugin"""
 
+from __future__ import annotations
+from collections.abc import Callable
+import configparser
 import logging
 import sys
+from typing import TYPE_CHECKING
 
 from qtpy.QtCore import Signal
 
+from spyder.api.exceptions import SpyderAPIError
 from spyder.api.fonts import SpyderFontType
 from spyder.api.plugins import SpyderDockablePlugin, Plugins
 from spyder.api.plugin_registration.decorators import (
@@ -18,14 +23,23 @@ from spyder.api.plugin_registration.decorators import (
     on_plugin_teardown,
 )
 from spyder.api.translations import _
+from spyder.plugins.application.api import ApplicationActions
+from spyder.plugins.editor.api.actions import EditorWidgetActions
+from spyder.plugins.editor.api.editorextension import EditorExtension
+from spyder.plugins.editor.api.panel import Panel, PanelPosition
 from spyder.plugins.editor.api.run import (
     SelectionContextModificator,
     ExtraAction
 )
 from spyder.plugins.editor.confpage import EditorConfigPage
-from spyder.plugins.editor.widgets.main_widget import (
-    EditorMainWidget,
-    EditorWidgetActions
+from spyder.plugins.editor.widgets.main_widget import EditorMainWidget
+from spyder.plugins.languageservices.api.languages import Language
+from spyder.plugins.editor.widgets.status import (
+    CursorPositionStatus,
+    EncodingStatus,
+    EOLStatus,
+    ReadWriteStatus,
+    VCSStatus,
 )
 from spyder.plugins.mainmenu.api import (
     ApplicationMenus,
@@ -38,6 +52,10 @@ from spyder.plugins.toolbar.api import ApplicationToolbars
 from spyder.plugins.run.api import RunContext
 
 
+if TYPE_CHECKING:
+    from spyder.plugins.editor.widgets.codeeditor import CodeEditor
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -47,11 +65,11 @@ class Editor(SpyderDockablePlugin):
     """
 
     NAME = 'editor'
-    REQUIRES = [Plugins.Console, Plugins.Preferences]
+    REQUIRES = [Plugins.Console, Plugins.Application, Plugins.Preferences]
     OPTIONAL = [
-        Plugins.Completions,
         Plugins.Debugger,
         Plugins.IPythonConsole,
+        Plugins.LanguageServices,
         Plugins.MainMenu,
         Plugins.Projects,
         Plugins.OutlineExplorer,
@@ -176,6 +194,18 @@ class Editor(SpyderDockablePlugin):
         return cls.create_icon('edit')
 
     def on_initialize(self):
+        # Attributes
+        self.extensions: list[type[EditorExtension]] = []
+        """List of Editor extensions added by third-party plugins."""
+
+        self.panels: list[tuple[type[Panel], PanelPosition]] = []
+        """List of panels added by third-party plugins."""
+
+        self.shortcuts: list[
+            tuple[str, Callable[["CodeEditor"], None], str]
+        ] = []
+        """List of shortcuts added by third-party plugins."""
+
         widget = self.get_widget()
 
         # ---- Help related signals
@@ -216,22 +246,43 @@ class Editor(SpyderDockablePlugin):
         # Add status widgets
         statusbar = self.get_plugin(Plugins.StatusBar)
         widget = self.get_widget()
+
+        widget.readwrite_status = ReadWriteStatus(widget)
         statusbar.add_status_widget(widget.readwrite_status)
+
+        widget.eol_status = EOLStatus(widget)
         statusbar.add_status_widget(widget.eol_status)
+
+        widget.encoding_status = EncodingStatus(widget)
         statusbar.add_status_widget(widget.encoding_status)
+
+        widget.cursorpos_status = CursorPositionStatus(widget)
         statusbar.add_status_widget(widget.cursorpos_status)
+
+        widget.vcs_status = VCSStatus(widget)
         statusbar.add_status_widget(widget.vcs_status)
+
+        # This is necessary for the first editorstack that is created because
+        # when that's done these widgets can't exist yet.
+        widget.register_status_widgets()
 
     @on_plugin_teardown(plugin=Plugins.StatusBar)
     def on_statusbar_teardown(self):
         # Remove status widgets
         statusbar = self.get_plugin(Plugins.StatusBar)
         widget = self.get_widget()
-        statusbar.remove_status_widget(widget.readwrite_status.ID)
-        statusbar.remove_status_widget(widget.eol_status.ID)
-        statusbar.remove_status_widget(widget.encoding_status.ID)
-        statusbar.remove_status_widget(widget.cursorpos_status.ID)
-        statusbar.remove_status_widget(widget.vcs_status.ID)
+
+        statusbar.remove_status_widget(ReadWriteStatus.ID)
+        statusbar.remove_status_widget(EOLStatus.ID)
+        statusbar.remove_status_widget(EncodingStatus.ID)
+        statusbar.remove_status_widget(CursorPositionStatus.ID)
+        statusbar.remove_status_widget(VCSStatus.ID)
+
+        widget.readwrite_status = None
+        widget.eol_status = None
+        widget.encoding_status = None
+        widget.cursorpos_status = None
+        widget.vcs_status = None
 
     @on_plugin_available(plugin=Plugins.Run)
     def on_run_available(self):
@@ -264,7 +315,7 @@ class Editor(SpyderDockablePlugin):
             RunContext.Cell,
             _("Run cell"),
             icon=self.create_icon('run_cell'),
-            tip=_("Run current cell"),
+            tip=_("Run cell"),
             shortcut_context=self.NAME,
             register_shortcut=True,
             add_to_toolbar=True,
@@ -274,7 +325,7 @@ class Editor(SpyderDockablePlugin):
             RunContext.Cell,
             _("Run cell and advance"),
             icon=self.create_icon('run_cell_advance'),
-            tip=_("Run current cell and go to the next one"),
+            tip=_("Run cell and advance"),
             shortcut_context=self.NAME,
             register_shortcut=True,
             add_to_toolbar=True,
@@ -292,9 +343,9 @@ class Editor(SpyderDockablePlugin):
         )
         run.create_run_button(
             RunContext.Selection,
-            _("Run &selection or current line"),
+            _("Run &current line/selection"),
             icon=self.create_icon('run_selection'),
-            tip=_("Run selection or current line"),
+            tip=_("Run current line or selection"),
             shortcut_context=self.NAME,
             register_shortcut=True,
             add_to_toolbar=True,
@@ -322,13 +373,19 @@ class Editor(SpyderDockablePlugin):
             context_modificator=SelectionContextModificator.FromLine
         )
 
+        self.get_widget().add_run_actions_to_codeeditor_context_menu()
+
     @on_plugin_teardown(plugin=Plugins.Run)
     def on_run_teardown(self):
         widget = self.get_widget()
         run = self.get_plugin(Plugins.Run)
+
+        widget.remove_run_actions_from_codeeditor_context_menu()
+
         run.deregister_run_configuration_provider(
             self.NAME, widget.supported_run_extensions
         )
+
         run.destroy_run_button(RunContext.Cell)
         run.destroy_run_button(
             RunContext.Cell,
@@ -353,6 +410,13 @@ class Editor(SpyderDockablePlugin):
         widget = self.get_widget()
         mainmenu = self.get_plugin(Plugins.MainMenu)
         # ---- File menu ----
+        # Export
+        mainmenu.add_item_to_application_menu(
+            widget.export_action,
+            menu_id=ApplicationMenus.File,
+            section=FileMenuSections.Save
+        )
+
         # Print
         print_actions = [
             widget.print_preview_action,
@@ -364,19 +428,6 @@ class Editor(SpyderDockablePlugin):
                 menu_id=ApplicationMenus.File,
                 section=FileMenuSections.Print,
                 before_section=FileMenuSections.Close
-            )
-
-        # Close
-        close_actions = [
-            widget.close_action,
-            widget.close_all_action
-        ]
-        for close_action in close_actions:
-            mainmenu.add_item_to_application_menu(
-                close_action,
-                menu_id=ApplicationMenus.File,
-                section=FileMenuSections.Close,
-                before_section=FileMenuSections.Restart
             )
 
         # Navigation
@@ -393,146 +444,104 @@ class Editor(SpyderDockablePlugin):
                     before_section=FileMenuSections.Restart
                 )
 
-        # Open section
-        open_actions = [
-            widget.open_action,
-            widget.open_last_closed_action,
-            widget.recent_file_menu,
-        ]
-        for open_action in open_actions:
-            mainmenu.add_item_to_application_menu(
-                open_action,
-                menu_id=ApplicationMenus.File,
-                section=FileMenuSections.Open,
-                before_section=FileMenuSections.Save
-            )
-
-        # Save section
-        save_actions = [
-            widget.save_action,
-            widget.save_all_action,
-            widget.save_as_action,
-            widget.save_copy_as_action,
-            widget.revert_action,
-        ]
-        for save_action in save_actions:
-            mainmenu.add_item_to_application_menu(
-                save_action,
-                menu_id=ApplicationMenus.File,
-                section=FileMenuSections.Save,
-                before_section=FileMenuSections.Print
-            )
-
-        # New Section
-        mainmenu.add_item_to_application_menu(
-            widget.new_action,
-            menu_id=ApplicationMenus.File,
-            section=FileMenuSections.New,
-            before_section=FileMenuSections.Open
-        )
-
         # ---- Edit menu ----
         edit_menu = mainmenu.get_application_menu(ApplicationMenus.Edit)
-        edit_menu.aboutToShow.connect(widget.update_edit_menu)
-
-        # UndoRedo section
-        for action in [widget.undo_action, widget.redo_action]:
-            mainmenu.add_item_to_application_menu(
-                action,
-                menu_id=ApplicationMenus.Edit,
-                section=EditMenuSections.UndoRedo,
-                before_section=EditMenuSections.Editor
-            )
-
-        # Copy section
-        for action in [
-                widget.cut_action, widget.copy_action, widget.paste_action,
-                widget.selectall_action]:
-            mainmenu.add_item_to_application_menu(
-                action,
-                menu_id=ApplicationMenus.Edit,
-                section=EditMenuSections.Copy,
-                before_section=EditMenuSections.Editor
-            )
+        edit_menu.aboutToShow.connect(widget.update_edit_actions)
 
         # Editor section
         for edit_item in widget.edit_menu_actions:
             mainmenu.add_item_to_application_menu(
                 edit_item,
                 menu_id=ApplicationMenus.Edit,
-                section=EditMenuSections.Editor
+                section=EditMenuSections.Editor,
+                before_section=EditMenuSections.Formatting,
+            )
+
+        # Formatting section
+        formatting_actions = [
+            widget.eol_menu,
+            widget.trailingspaces_action,
+            widget.fixindentation_action,
+        ]
+        for formatting_item in formatting_actions:
+            mainmenu.add_item_to_application_menu(
+                formatting_item,
+                menu_id=ApplicationMenus.Edit,
+                section=EditMenuSections.Formatting,
             )
 
         # ---- Search menu ----
-        search_menu = mainmenu.get_application_menu(ApplicationMenus.Search)
-        search_menu.aboutToShow.connect(widget.update_search_menu)
-
+        # Find section
         for search_item in widget.search_menu_actions:
             mainmenu.add_item_to_application_menu(
                 search_item,
                 menu_id=ApplicationMenus.Search,
                 section=SearchMenuSections.FindInText,
-                before_section=SearchMenuSections.FindInFiles
+                before_section=SearchMenuSections.Cursor,
             )
 
-        # ---- Source menu ----
-        source_menu = mainmenu.get_application_menu(
-            ApplicationMenus.Source
-        )
-        source_menu.aboutToShow.connect(widget.refresh_formatter_name)
-
         # Cursor section
-        source_menu_cursor_actions = [
+        cursor_actions = [
             widget.previous_edit_cursor_action,
             widget.previous_cursor_action,
             widget.next_cursor_action,
         ]
-        for cursor_item in source_menu_cursor_actions:
+        for cursor_item in cursor_actions:
             mainmenu.add_item_to_application_menu(
                 cursor_item,
-                menu_id=ApplicationMenus.Source,
-                section=SourceMenuSections.Cursor,
-                before_section=SourceMenuSections.Formatting
-            )
-
-        # Formatting section
-        source_menu_formatting_actions = [
-            widget.eol_menu,
-            widget.trailingspaces_action,
-            widget.fixindentation_action,
-            widget.formatting_action
-        ]
-        for formatting_item in source_menu_formatting_actions:
-            mainmenu.add_item_to_application_menu(
-                formatting_item,
-                menu_id=ApplicationMenus.Source,
-                section=SourceMenuSections.Formatting,
-                before_section=SourceMenuSections.CodeAnalysis
+                menu_id=ApplicationMenus.Search,
+                section=SearchMenuSections.Cursor,
+                before_section=SearchMenuSections.FindInFiles,
             )
 
         # Options section
-        source_menu_option_actions = widget.checkable_actions.values()
-        for option_item in source_menu_option_actions:
+        option_actions = widget.checkable_actions.values()
+        for option_item in option_actions:
             mainmenu.add_item_to_application_menu(
                 option_item,
                 menu_id=ApplicationMenus.Source,
                 section=SourceMenuSections.Options,
-                before_section=SourceMenuSections.Linting
+                before_section=SourceMenuSections.Linting,
             )
 
         # Linting section
-        source_menu_linting_actions = [
+        linting_actions = [
             widget.todo_list_action,
             widget.warning_list_action,
             widget.previous_warning_action,
             widget.next_warning_action,
         ]
-        for linting_item in source_menu_linting_actions:
+        for linting_item in linting_actions:
             mainmenu.add_item_to_application_menu(
                 linting_item,
                 menu_id=ApplicationMenus.Source,
                 section=SourceMenuSections.Linting,
-                before_section=SourceMenuSections.Cursor
+                before_section=SourceMenuSections.Autofix,
+            )
+
+        # Folding section
+        folding_actions = [
+            widget.collapse_expand_action,
+            widget.expand_all_action,
+            widget.collapse_all_action,
+        ]
+        for folding_item in folding_actions:
+            mainmenu.add_item_to_application_menu(
+                folding_item,
+                menu_id=ApplicationMenus.Source,
+                section=SourceMenuSections.Folding,
+                before_section=SourceMenuSections.Autofix,
+            )
+
+        # Autofix section
+        autofix_actions = [
+            widget.formatting_action,
+        ]
+        for autofix_item in autofix_actions:
+            mainmenu.add_item_to_application_menu(
+                autofix_item,
+                menu_id=ApplicationMenus.Source,
+                section=SourceMenuSections.Autofix,
             )
 
     @on_plugin_teardown(plugin=Plugins.MainMenu)
@@ -540,6 +549,12 @@ class Editor(SpyderDockablePlugin):
         widget = self.get_widget()
         mainmenu = self.get_plugin(Plugins.MainMenu)
         # ---- File menu ----
+        # Export
+        mainmenu.remove_item_from_application_menu(
+            widget.export_action,
+            menu_id=ApplicationMenus.File
+        )
+
         # Print
         print_actions = [
             widget.print_preview_action,
@@ -548,17 +563,6 @@ class Editor(SpyderDockablePlugin):
         for print_action in print_actions:
             mainmenu.remove_item_from_application_menu(
                 print_action,
-                menu_id=ApplicationMenus.File
-            )
-
-        # Close
-        close_actions = [
-            widget.close_action,
-            widget.close_all_action
-        ]
-        for close_action in close_actions:
-            mainmenu.remove_item_from_application_menu(
-                close_action,
                 menu_id=ApplicationMenus.File
             )
 
@@ -574,57 +578,9 @@ class Editor(SpyderDockablePlugin):
                     menu_id=ApplicationMenus.File
                 )
 
-        # Open section
-        open_actions = [
-            widget.open_action,
-            widget.open_last_closed_action,
-            widget.recent_file_menu,
-        ]
-        for open_action in open_actions:
-            mainmenu.remove_item_from_application_menu(
-                open_action,
-                menu_id=ApplicationMenus.File
-            )
-
-        # Save section
-        save_actions = [
-            widget.save_action,
-            widget.save_all_action,
-            widget.save_as_action,
-            widget.save_copy_as_action,
-            widget.revert_action,
-        ]
-        for save_action in save_actions:
-            mainmenu.remove_item_from_application_menu(
-                save_action,
-                menu_id=ApplicationMenus.File
-            )
-
-        # New Section
-        mainmenu.remove_item_from_application_menu(
-            widget.new_action,
-            menu_id=ApplicationMenus.File
-        )
-
         # ---- Edit menu ----
         edit_menu = mainmenu.get_application_menu(ApplicationMenus.Edit)
-        edit_menu.aboutToShow.disconnect(widget.update_edit_menu)
-
-        # UndoRedo section
-        for action in [widget.undo_action, widget.redo_action]:
-            mainmenu.remove_item_from_application_menu(
-                action,
-                menu_id=ApplicationMenus.Edit
-            )
-
-        # Copy section
-        for action in [
-                widget.cut_action, widget.copy_action, widget.paste_action,
-                widget.selectall_action]:
-            mainmenu.remove_item_from_application_menu(
-                action,
-                menu_id=ApplicationMenus.Edit
-            )
+        edit_menu.aboutToShow.disconnect(widget.update_edit_actions)
 
         # Editor section
         for edit_item in widget.edit_menu_actions:
@@ -633,65 +589,66 @@ class Editor(SpyderDockablePlugin):
                 menu_id=ApplicationMenus.Edit
             )
 
-        # ---- Search menu ----
-        search_menu = mainmenu.get_application_menu(ApplicationMenus.Search)
-        search_menu.aboutToShow.disconnect(widget.update_search_menu)
+        # Formatting section
+        formatting_actions = [
+            widget.eol_menu,
+            widget.trailingspaces_action,
+            widget.fixindentation_action,
+        ]
+        for formatting_item in formatting_actions:
+            mainmenu.remove_item_from_application_menu(
+                formatting_item,
+                menu_id=ApplicationMenus.Edit
+            )
 
+        # ---- Search menu ----
+        # Find section
         for search_item in widget.search_menu_actions:
             mainmenu.remove_item_from_application_menu(
                 search_item,
                 menu_id=ApplicationMenus.Search
             )
 
-        # ---- Source menu ----
-        source_menu = mainmenu.get_application_menu(
-            ApplicationMenus.Source
-        )
-        source_menu.aboutToShow.disconnect(widget.refresh_formatter_name)
-
         # Cursor section
-        source_menu_cursor_actions = [
+        cursor_actions = [
             widget.previous_edit_cursor_action,
             widget.previous_cursor_action,
             widget.next_cursor_action,
         ]
-        for cursor_item in source_menu_cursor_actions:
+        for cursor_item in cursor_actions:
             mainmenu.remove_item_from_application_menu(
                 cursor_item,
-                menu_id=ApplicationMenus.Source
-            )
-
-        # Formatting section
-        source_menu_formatting_actions = [
-            widget.eol_menu,
-            widget.trailingspaces_action,
-            widget.fixindentation_action,
-            widget.formatting_action
-        ]
-        for formatting_item in source_menu_formatting_actions:
-            mainmenu.remove_item_from_application_menu(
-                formatting_item,
-                menu_id=ApplicationMenus.Source
+                menu_id=ApplicationMenus.Search
             )
 
         # Options section
-        source_menu_option_actions = widget.checkable_actions.values()
-        for option_item in source_menu_option_actions:
+        option_actions = widget.checkable_actions.values()
+        for option_item in option_actions:
             mainmenu.remove_item_from_application_menu(
                 option_item,
                 menu_id=ApplicationMenus.Source
             )
 
         # Linting section
-        source_menu_linting_actions = [
+        linting_actions = [
             widget.todo_list_action,
             widget.warning_list_action,
             widget.previous_warning_action,
             widget.next_warning_action,
         ]
-        for linting_item in source_menu_linting_actions:
+        for linting_item in linting_actions:
             mainmenu.remove_item_from_application_menu(
                 linting_item,
+                menu_id=ApplicationMenus.Source
+            )
+
+        # Autofix section
+        autofix_actions = [
+            widget.formatting_action,
+        ]
+        for autofix_item in autofix_actions:
+            mainmenu.remove_item_from_application_menu(
+                autofix_item,
                 menu_id=ApplicationMenus.Source
             )
 
@@ -699,70 +656,53 @@ class Editor(SpyderDockablePlugin):
     def on_toolbar_available(self):
         widget = self.get_widget()
         toolbar = self.get_plugin(Plugins.Toolbar)
-        file_toolbar_actions = [
-            widget.new_action,
-            widget.open_action,
-            widget.save_action,
-            widget.save_all_action,
-            widget.create_new_cell
-        ]
-        for file_toolbar_action in file_toolbar_actions:
-            toolbar.add_item_to_application_toolbar(
-                file_toolbar_action,
-                toolbar_id=ApplicationToolbars.File,
-            )
+        toolbar.add_item_to_application_toolbar(
+            widget.create_new_cell,
+            toolbar_id=ApplicationToolbars.File,
+        )
 
     @on_plugin_teardown(plugin=Plugins.Toolbar)
     def on_toolbar_teardown(self):
         toolbar = self.get_plugin(Plugins.Toolbar)
-        file_toolbar_actions = [
-            EditorWidgetActions.NewFile,
-            EditorWidgetActions.OpenFile,
-            EditorWidgetActions.SaveFile,
-            EditorWidgetActions.SaveAll,
-            EditorWidgetActions.NewCell
-        ]
-        for file_toolbar_action_id in file_toolbar_actions:
-            toolbar.remove_item_from_application_toolbar(
-                file_toolbar_action_id,
-                toolbar_id=ApplicationToolbars.File,
-            )
-
-    @on_plugin_available(plugin=Plugins.Completions)
-    def on_completions_available(self):
-        widget = self.get_widget()
-        completions = self.get_plugin(Plugins.Completions)
-
-        widget.sig_after_configuration_update_requested.connect(
-            completions.after_configuration_update
+        toolbar.remove_item_from_application_toolbar(
+            EditorWidgetActions.NewCell,
+            toolbar_id=ApplicationToolbars.File,
         )
+
+    @on_plugin_available(plugin=Plugins.LanguageServices)
+    def on_language_services_available(self):
+        widget = self.get_widget()
+        language_services = self.get_plugin(Plugins.LanguageServices)
+
+        widget.set_language_services(language_services)
         self.sig_file_opened_closed_or_updated.connect(
-            completions.file_opened_closed_or_updated
+            self._notify_current_language
         )
 
-        completions.sig_language_completions_available.connect(
+        language_services.sig_capabilities_changed.connect(
             widget.register_completion_capabilities)
-        completions.sig_open_file.connect(widget.load)
-        completions.sig_stop_completions.connect(
+        language_services.sig_language_stopped.connect(
             widget.stop_completion_services)
+        language_services.sig_diagnostics.connect(widget.on_diagnostics)
+        language_services.sig_open_file_requested.connect(widget.load)
 
-    @on_plugin_teardown(plugin=Plugins.Completions)
-    def on_completions_teardown(self):
+    @on_plugin_teardown(plugin=Plugins.LanguageServices)
+    def on_language_services_teardown(self):
         widget = self.get_widget()
-        completions = self.get_plugin(Plugins.Completions)
+        language_services = self.get_plugin(Plugins.LanguageServices)
 
-        widget.sig_after_configuration_update_requested.disconnect(
-            completions.after_configuration_update
-        )
         self.sig_file_opened_closed_or_updated.disconnect(
-            completions.file_opened_closed_or_updated
+            self._notify_current_language
         )
 
-        completions.sig_language_completions_available.disconnect(
+        language_services.sig_capabilities_changed.disconnect(
             widget.register_completion_capabilities)
-        completions.sig_open_file.disconnect(widget.load)
-        completions.sig_stop_completions.disconnect(
+        language_services.sig_language_stopped.disconnect(
             widget.stop_completion_services)
+        language_services.sig_diagnostics.disconnect(widget.on_diagnostics)
+        language_services.sig_open_file_requested.disconnect(widget.load)
+
+        widget.set_language_services(None)
 
     @on_plugin_available(plugin=Plugins.OutlineExplorer)
     def on_outlineexplorer_available(self):
@@ -771,6 +711,7 @@ class Editor(SpyderDockablePlugin):
         outline_widget = outline.get_widget()
 
         widget.set_outlineexplorer(outline_widget)
+        widget.outline_plugin = outline
 
     @on_plugin_teardown(plugin=Plugins.OutlineExplorer)
     def on_outlinexplorer_teardown(self):
@@ -824,10 +765,45 @@ class Editor(SpyderDockablePlugin):
         projects.sig_project_loaded.disconnect(self._on_project_loaded)
         projects.sig_project_closed.disconnect(self._on_project_closed)
 
+    @on_plugin_available(plugin=Plugins.Application)
+    def on_application_available(self):
+        application = self.get_plugin(Plugins.Application)
+        widget = self.get_widget()
+
+        widget.sig_new_recent_file.connect(application.add_recent_file)
+        widget.sig_file_action_enabled.connect(self._enable_file_action)
+        widget.sig_edit_action_enabled.connect(self._enable_edit_action)
+
+        # Enable Select All edit action
+        self._enable_edit_action(ApplicationActions.SelectAll, True)
+
+        # Enable Search actions
+        self._enable_search_action(ApplicationActions.FindText, True)
+        self._enable_search_action(ApplicationActions.FindNext, True)
+        self._enable_search_action(ApplicationActions.FindPrevious, True)
+        self._enable_search_action(ApplicationActions.ReplaceText, True)
+
+        self.get_widget().add_application_actions_to_codeeditor_context_menu()
+
+    @on_plugin_teardown(plugin=Plugins.Application)
+    def on_application_teardown(self):
+        application = self.get_plugin(Plugins.Application)
+        widget = self.get_widget()
+
+        widget.remove_application_actions_from_codeeditor_context_menu()
+        widget.sig_new_recent_file.disconnect(application.add_recent_file)
+        widget.sig_file_action_enabled.disconnect(self._enable_file_action)
+        widget.sig_edit_action_enabled.disconnect(self._enable_edit_action)
+
     def update_font(self):
         """Update font from Preferences"""
         font = self.get_font(SpyderFontType.Monospace)
         self.get_widget().update_font(font)
+
+    def before_mainwindow_visible(self):
+        # Don't move this to on_mainwindow_visible because the window appears
+        # empty while the recovery dialog is shown.
+        self.get_widget().autosave.try_recover_from_autosave()
 
     def on_mainwindow_visible(self):
         widget = self.get_widget()
@@ -940,6 +916,12 @@ class Editor(SpyderDockablePlugin):
             filenames=filename, goto=goto, word=word, editorwindow=widget
         )
 
+    def open_last_closed(self) -> None:
+        """
+        Open the last closed tab again.
+        """
+        return self.get_widget().open_last_closed()
+
     def new(self, *args, **kwargs):
         """
         Create a new file.
@@ -961,7 +943,7 @@ class Editor(SpyderDockablePlugin):
             more details.
         text: Optional[str]
             Base text content that will be added to the file. The default is
-            `None`. If that's the case, the default content created will be 
+            `None`. If that's the case, the default content created will be
             created via a template file. See
             `Preferences > Editor > Advanced settings > Edit template for new files`  # noqa
         """
@@ -1106,12 +1088,8 @@ class Editor(SpyderDockablePlugin):
             If any previously open file should be closed. Default `True`.
         """
         widget = self.get_widget()
-        outline = self.get_plugin(Plugins.OutlineExplorer, error=False)
-        if outline:
-            widget.setup_other_windows(self._main, outline)
-        return self.get_widget().setup_open_files(
-            close_previous_files=close_previous_files
-        )
+        widget.setup_open_files(close_previous_files=close_previous_files)
+        widget.setup_other_windows()
 
     def save_open_files(self,):
         """Save the list of open files."""
@@ -1135,6 +1113,30 @@ class Editor(SpyderDockablePlugin):
             `True` if the save operation was sucessfull. `False` otherwise.
         """
         return self.get_widget().save(index=None, force=False)
+
+    def save_all(self) -> None:
+        """
+        Save all files.
+        """
+        return self.get_widget().save_all()
+
+    def save_as(self) -> None:
+        """
+        Save all files.
+        """
+        self.get_widget().save_as()
+
+    def save_copy_as(self) -> None:
+        """
+        Save copy of file under a different name.
+        """
+        self.get_widget().save_copy_as()
+
+    def revert_file(self) -> None:
+        """
+        Revert the currently edited file from disk.
+        """
+        self.get_widget().revert()
 
     def save_bookmark(self, slot_num):
         """
@@ -1163,6 +1165,10 @@ class Editor(SpyderDockablePlugin):
     def get_current_filename(self):
         """Get current editor 'filename'."""
         return self.get_widget().get_current_filename()
+
+    def current_file_is_temporary(self) -> bool:
+        """Return whether file in current editor is a temporary file."""
+        return self.get_current_editor() == self.get_widget().TEMPFILE_PATH
 
     def get_filenames(self):
         """
@@ -1229,6 +1235,131 @@ class Editor(SpyderDockablePlugin):
         """
         return self.get_widget().set_current_project_path(root_path=root_path)
 
+    def undo(self) -> None:
+        return self.get_widget().undo()
+
+    def redo(self) -> None:
+        return self.get_widget().redo()
+
+    def cut(self) -> None:
+        return self.get_widget().cut()
+
+    def copy(self) -> None:
+        return self.get_widget().copy()
+
+    def paste(self) -> None:
+        return self.get_widget().paste()
+
+    def select_all(self) -> None:
+        return self.get_widget().select_all()
+
+    def find(self) -> None:
+        return self.get_widget().find()
+
+    def find_next(self) -> None:
+        return self.get_widget().find_next()
+
+    def find_previous(self) -> None:
+        return self.get_widget().find_previous()
+
+    def replace(self) -> None:
+        return self.get_widget().replace()
+
+    # ---- To extend the editor
+    def add_extension(self, extension: type[EditorExtension]) -> None:
+        """
+        Add an editor extension to every CodeEditor.
+
+        Parameters
+        ----------
+        extension: type[EditorExtension]
+            Subclass of EditorExtension to be added to the editor.
+
+        Raises
+        ------
+        SpyderAPIError
+            If the extension is not a subclass of EditorExtension.
+        """
+        if not issubclass(extension, EditorExtension):
+            raise SpyderAPIError(
+                "The extension you provided is not a subclass of "
+                "EditorExtension."
+            )
+
+        self.extensions.append(extension)
+
+    def add_panel(
+        self, panel: type[Panel], position: PanelPosition = PanelPosition.LEFT
+    ) -> None:
+        """
+        Add a panel to every CodeEditor.
+
+        Parameters
+        ----------
+        panel: type[Panel]
+            Subclass of Panel to be added to the editor.
+        position: PanelPosition, optional
+            Position to add the panel to. Default is to the left.
+
+        Raises
+        ------
+        SpyderAPIError
+            If the extension is not a subclass of Panel.
+        """
+        if not issubclass(panel, Panel):
+            raise SpyderAPIError(
+                "The panel you provided is not a subclass of Panel."
+            )
+
+        self.panels.append((panel, position))
+
+    def add_shortcut(
+        self,
+        name: str,
+        triggered: Callable[["CodeEditor"], None],
+        plugin_name: str,
+    ) -> None:
+        """
+        Add a keyboard shorcut to every CodeEditor.
+
+        Parameters
+        ----------
+        name: str
+            The shortcut name (e.g. ``"add text"``).
+        triggered: Callable[["CodeEditor"], None]
+            Callable (i.e. function or method) to be triggered by the shortcut.
+            It must have a single parameter that receives an instance of
+            CodeEditor to work with and it doesn't need to return anything
+            because it's expected result is to have a side effect on the
+            editor (e.g. adding some text to it).
+        plugin_name: str
+            Name of the plugin that attempts to register the shortcut. This
+            allows Spyder to get the shortcut from its configuration options.
+
+        Raises
+        ------
+        SpyderAPIError
+            If ``triggered`` is not a callable, the shortcut context is not
+            'editor', or the shortcut is not part of the external plugin's
+            configuration options.
+        """
+        if not callable(triggered):
+            raise SpyderAPIError(
+                "The 'triggered' argument you provided is not a callable."
+            )
+
+        try:
+            self.get_widget().get_shortcut(
+                name=name, context="editor", plugin_name=plugin_name
+            )
+        except configparser.NoOptionError:
+            raise SpyderAPIError(
+                f"The shortcut context is not 'editor' or the shortcut is not "
+                f"part of the config options of the plugin {plugin_name}"
+            )
+
+        self.shortcuts.append((name, triggered, plugin_name))
+
     # ---- Private API
     # ------------------------------------------------------------------------
     # ---- Run related methods
@@ -1254,32 +1385,15 @@ class Editor(SpyderDockablePlugin):
         if run is not None:
             run.switch_focused_run_configuration(file_id)
 
-    # ---- Completions related methods
-    def _register_file_completions(self, language, filename, codeeditor):
-        completions = self.get_plugin(Plugins.Completions, error=False)
-        status = None
-        fallback_only = False
-        if completions is not None:
-            status = (
-                completions.start_completion_services_for_language(
-                    language.lower()
-                )
+    # ---- Language services related methods
+    def _notify_current_language(self, filename, language):
+        language_services = self.get_plugin(
+            Plugins.LanguageServices, error=False
+        )
+        if language_services is not None:
+            language_services.set_current_language(
+                Language.find(name=language) if language else None
             )
-            completions.register_file(
-                language.lower(), filename, codeeditor
-            )
-            fallback_only = completions.is_fallback_only(language.lower())
-        return (status, fallback_only)
-
-    def _send_completions_request(self, language, request, params):
-        completions = self.get_plugin(Plugins.Completions, error=False)
-        if completions is not None:
-            completions.send_request(language, request, params)
-
-    def _after_configuration_update(self, config):
-        completions = self.get_plugin(Plugins.Completions, error=False)
-        if completions is not None:
-            completions.after_configuration_update(config)
 
     # ---- Projects related methods
     def _start_project_workspace_services(self):
@@ -1304,3 +1418,25 @@ class Editor(SpyderDockablePlugin):
         if debugger is None:
             return True
         return debugger.can_close_file(filename)
+
+    # ---- Methods related to the Application plugin
+    # ------------------------------------------------------------------------
+    def _enable_file_action(self, action_name: str, enabled: bool) -> None:
+        """
+        Enable or disable file action for this plugin.
+        """
+        application = self.get_plugin(Plugins.Application, error=False)
+        if application:
+            application.enable_file_action(action_name, enabled, self.NAME)
+
+    def _enable_edit_action(self, action_name: str, enabled: bool) -> None:
+        """Enable or disable edit action for this plugin."""
+        application = self.get_plugin(Plugins.Application, error=False)
+        if application:
+            application.enable_edit_action(action_name, enabled, self.NAME)
+
+    def _enable_search_action(self, action_name: str, enabled: bool) -> None:
+        """Enable or disable search action for this plugin."""
+        application = self.get_plugin(Plugins.Application, error=False)
+        if application:
+            application.enable_search_action(action_name, enabled, self.NAME)

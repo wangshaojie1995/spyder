@@ -15,6 +15,7 @@ from typing import List
 
 # Third-party imports
 from packaging.version import parse
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QMessageBox
 
 # Local imports
@@ -44,11 +45,19 @@ class ExternalTerminal(SpyderPluginV2, RunExecutor):
     CONF_SECTION = NAME
     CONF_FILE = False
 
+    def __init__(self, parent, configuration=None):
+        SpyderPluginV2.__init__(self, parent, configuration)
+
+        # Combined with RunExecutor via multiple inheritance; set up its
+        # state here since SpyderPluginV2.__init__ doesn't call
+        # RunExecutor.__init__ (which would also re-init the QObject part).
+        self.setup_run_executor()
+
     # ---- SpyderPluginV2 API
     # -------------------------------------------------------------------------
     @staticmethod
     def get_name():
-        return _("External terminal")
+        return _("External Terminal")
 
     @staticmethod
     def get_description():
@@ -182,7 +191,9 @@ class ExternalTerminal(SpyderPluginV2, RunExecutor):
             text=_("Run in external terminal"),
             tip=_("Run in an operating system terminal"),
             icon=self.get_icon(),
-            register_shortcut=False,
+            shortcut_context='_',
+            register_shortcut=True,
+            shortcut_widget_context=Qt.ApplicationShortcut,
             add_to_menu={
                 "menu": ApplicationMenus.Run,
                 "section": RunMenuSections.RunInExecutors

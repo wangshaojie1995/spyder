@@ -1,5 +1,270 @@
 # History of changes
 
+## Version 3.2.0a3 (2026/11/13)
+
+### Pull Requests Merged
+
+* [PR 611](https://github.com/spyder-ide/spyder-kernels/pull/611) - PR: Fix setting traceback syntax highlighting for IPython 9.18+, by [@ccordoba12](https://github.com/ccordoba12)
+
+In this release 1 pull request was closed.
+
+----
+
+## Version 3.2.0a2 (2026/09/22)
+
+### Pull Requests Merged
+
+* [PR 603](https://github.com/spyder-ide/spyder-kernels/pull/603) - PR: Remove using environment variables for kernel configuration, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 600](https://github.com/spyder-ide/spyder-kernels/pull/600) - PR: Add other Qt bindings to automatic backend detection, by [@larsoner](https://github.com/larsoner)
+
+In this release 2 pull requests were closed.
+
+----
+
+## Version 3.2.0a1 (2026/07/08)
+
+### Issues Closed
+
+* [Issue 574](https://github.com/spyder-ide/spyder-kernels/issues/574) - Support ipykernel >=7 ([PR 589](https://github.com/spyder-ide/spyder-kernels/pull/589) by [@hroncok](https://github.com/hroncok))
+
+In this release 1 issue was closed.
+
+### Pull Requests Merged
+
+* [PR 599](https://github.com/spyder-ide/spyder-kernels/pull/599) - PR: Drop support for Python 3.9 and 3.10 and bump IPython requirement to 9.15.0+, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 590](https://github.com/spyder-ide/spyder-kernels/pull/590) - PR: Use `curframe.f_locals` instead of `curframe_locals` in debugger for newer Python versions, by [@Nowa-Ammerlaan](https://github.com/Nowa-Ammerlaan)
+* [PR 589](https://github.com/spyder-ide/spyder-kernels/pull/589) - PR: Add support for IPykernel 7 (<7.3.0), by [@hroncok](https://github.com/hroncok) ([574](https://github.com/spyder-ide/spyder-kernels/issues/574))
+* [PR 581](https://github.com/spyder-ide/spyder-kernels/pull/581) - PR: Support Polars series, by [@jitseniesen](https://github.com/jitseniesen)
+
+In this release 4 pull requests were closed.
+
+----
+
+## Version 3.1.7 (2026/11/02)
+
+### Pull Requests Merged
+
+* [PR 611](https://github.com/spyder-ide/spyder-kernels/pull/611) - PR: Fix setting traceback syntax highlighting for IPython 9.18+, by [@ccordoba12](https://github.com/ccordoba12)
+
+In this release 1 pull request was closed.
+
+----
+
+## Version 3.1.6 (2026/08/26)
+
+### Pull Requests Merged
+
+* [PR 604](https://github.com/spyder-ide/spyder-kernels/pull/604) - PR: Prevent error when running `test_dask_multiprocessing`, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 601](https://github.com/spyder-ide/spyder-kernels/pull/601) - PR: Replace `_merge` method by `merge` one when merging Jupyter configs, by [@ccordoba12](https://github.com/ccordoba12)
+
+In this release 2 pull requests were closed.
+
+----
+
+## Version 3.1.5 (2026/06/23)
+
+### Pull Requests Merged
+
+* [PR 595](https://github.com/spyder-ide/spyder-kernels/pull/595) - PR: Increase min Python version tested on Windows to 3.10 on CI, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 593](https://github.com/spyder-ide/spyder-kernels/pull/593) - PR: Fix detecting Pixi global environments, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 591](https://github.com/spyder-ide/spyder-kernels/pull/591) - PR: Use generic args/kwargs in `SpyderPdb` init method, by [@ccordoba12](https://github.com/ccordoba12)
+
+In this release 3 pull requests were closed.
+
+----
+
+## Version 3.1.4 (2026/03/25)
+
+### Issues Closed
+
+* [Issue 584](https://github.com/spyder-ide/spyder-kernels/issues/584) - `FileNotFoundError` when connecting from Spyder to a kernel running on a WSL instance ([PR 585](https://github.com/spyder-ide/spyder-kernels/pull/585) by [@ccordoba12](https://github.com/ccordoba12))
+
+In this release 1 issue was closed.
+
+### Pull Requests Merged
+
+* [PR 585](https://github.com/spyder-ide/spyder-kernels/pull/585) - PR: Check if a directory exists before trying to change the current working directory, by [@ccordoba12](https://github.com/ccordoba12) ([584](https://github.com/spyder-ide/spyder-kernels/issues/584))
+
+In this release 1 pull request was closed.
+
+----
+
+## Version 3.1.3 (2026/02/09)
+
+### Pull Requests Merged
+
+* [PR 576](https://github.com/spyder-ide/spyder-kernels/pull/576) - PR: Skip `test_get_interactive_backend` in Python 3.9 and Linux, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 575](https://github.com/spyder-ide/spyder-kernels/pull/575) - PR: Fix debugger stop in breakpoints set on modules if stop on first line option is disabled, by [@rear1019](https://github.com/rear1019)
+
+In this release 2 pull requests were closed.
+
+----
+
+## Version 3.1.2 (2025/11/19)
+
+### Pull Requests Merged
+
+* [PR 570](https://github.com/spyder-ide/spyder-kernels/pull/570) - PR: Remove overridden `set_trace` in `SpyderPdb` because it's not needed, by [@ccordoba12](https://github.com/ccordoba12)
+
+In this release 1 pull request was closed.
+
+----
+
+## Version 3.1.1 (2025/10/17)
+
+### Pull Requests Merged
+
+* [PR 566](https://github.com/spyder-ide/spyder-kernels/pull/566) - PR: Fix getting Pixi environment info on Posix systems, by [@ccordoba12](https://github.com/ccordoba12)
+
+In this release 1 pull request was closed.
+
+----
+
+## Version 3.1.0 (2025/10/01)
+
+### New features
+
+* Disable magics and commands to call Python package managers (e.g. `!pip` or `%conda`).
+* Add `%profile`, `%profilefile` and `%profilecell` magics.
+* Add support for IPython 9.
+* Drop support for Python 3.8.
+
+----
+
+## Version 3.1.0b2 (2025/09/26)
+
+### Pull Requests Merged
+
+* [PR 562](https://github.com/spyder-ide/spyder-kernels/pull/562) - PR: Bump minimal supported IPython version to 8.15, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 561](https://github.com/spyder-ide/spyder-kernels/pull/561) - PR: Update release instructions after switching to `pyproject.toml`, by [@ccordoba12](https://github.com/ccordoba12)
+
+In this release 2 pull requests were closed.
+
+----
+
+## Version 3.1.0b1 (2025/09/10)
+
+### Issues Closed
+
+* [Issue 555](https://github.com/spyder-ide/spyder-kernels/issues/555) - Replace `setup.py` with `pyproject.toml` ([PR 557](https://github.com/spyder-ide/spyder-kernels/pull/557) by [@dalthviz](https://github.com/dalthviz))
+* [Issue 543](https://github.com/spyder-ide/spyder-kernels/issues/543) - Support IPython 9.x ([PR 559](https://github.com/spyder-ide/spyder-kernels/pull/559) by [@dalthviz](https://github.com/dalthviz))
+
+In this release 2 issues were closed.
+
+### Pull Requests Merged
+
+* [PR 559](https://github.com/spyder-ide/spyder-kernels/pull/559) - PR: Add support for IPython 9, by [@dalthviz](https://github.com/dalthviz) ([543](https://github.com/spyder-ide/spyder-kernels/issues/543))
+* [PR 558](https://github.com/spyder-ide/spyder-kernels/pull/558) - PR: Add `profile`, `profilefile` and `profilecell` magics, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 557](https://github.com/spyder-ide/spyder-kernels/pull/557) - PR: Replace `setup.py` with `pyproject.toml`, by [@dalthviz](https://github.com/dalthviz) ([555](https://github.com/spyder-ide/spyder-kernels/issues/555))
+* [PR 556](https://github.com/spyder-ide/spyder-kernels/pull/556) - PR: Replace `@flaky` decorator with pytest marker, by [@mgorny](https://github.com/mgorny)
+
+In this release 4 pull requests were closed.
+
+----
+
+## Version 3.1.0a3 (2025/07/21)
+
+### Pull Requests Merged
+
+* [PR 553](https://github.com/spyder-ide/spyder-kernels/pull/553) - PR: Fix bug when converting JSON to StackSummary, by [@jitseniesen](https://github.com/jitseniesen)
+* [PR 552](https://github.com/spyder-ide/spyder-kernels/pull/552) - PR: Drop support for Python 3.8, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 551](https://github.com/spyder-ide/spyder-kernels/pull/551) - PR: Use our own poller to check if the kernel parent is alive, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 550](https://github.com/spyder-ide/spyder-kernels/pull/550) - PR: Add new security policy, by [@CAM-Gerlach](https://github.com/CAM-Gerlach)
+* [PR 549](https://github.com/spyder-ide/spyder-kernels/pull/549) - PR: Support Polars dataframes, by [@jitseniesen](https://github.com/jitseniesen)
+
+In this release 5 pull requests were closed.
+
+----
+
+## Version 3.1.0a2 (2025/06/05)
+
+### Pull Requests Merged
+
+* [PR 542](https://github.com/spyder-ide/spyder-kernels/pull/542) - PR: Disable magics and commands to call Python package managers, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 541](https://github.com/spyder-ide/spyder-kernels/pull/541) - PR: Support pathlib and None in namespace view, by [@jitseniesen](https://github.com/jitseniesen)
+* [PR 540](https://github.com/spyder-ide/spyder-kernels/pull/540) - PR: Support `frozenset` in namespace view, by [@jitseniesen](https://github.com/jitseniesen)
+* [PR 535](https://github.com/spyder-ide/spyder-kernels/pull/535) - PR: Display contents of string arrays, by [@jitseniesen](https://github.com/jitseniesen)
+* [PR 533](https://github.com/spyder-ide/spyder-kernels/pull/533) - PR: Add pixi related utility functions and env info, by [@dalthviz](https://github.com/dalthviz)
+
+In this release 5 pull requests were closed.
+
+----
+
+## Version 3.1.0a1 (2025/03/13)
+
+### Pull Requests Merged
+
+* [PR 534](https://github.com/spyder-ide/spyder-kernels/pull/534) - PR: Fix some async do completes, by [@Carreau](https://github.com/Carreau)
+* [PR 532](https://github.com/spyder-ide/spyder-kernels/pull/532) - PR: Split `test_interrupt` into two tests, by [@Carreau](https://github.com/Carreau)
+* [PR 520](https://github.com/spyder-ide/spyder-kernels/pull/520) - Handle async do_complete in the debugger, by [@Carreau](https://github.com/Carreau)
+* [PR 519](https://github.com/spyder-ide/spyder-kernels/pull/519) - PR: Clarify test error message, by [@Carreau](https://github.com/Carreau)
+* [PR 515](https://github.com/spyder-ide/spyder-kernels/pull/515) - PR: Fix version that will be released from master, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 478](https://github.com/spyder-ide/spyder-kernels/pull/478) - PR: Add feature to prepend/append PYTHONPATH to sys.path, by [@mrclary](https://github.com/mrclary)
+
+In this release 6 pull requests were closed.
+
+----
+
+## Version 3.0.5 (2025/05/21)
+
+### Pull Requests Merged
+
+* [PR 544](https://github.com/spyder-ide/spyder-kernels/pull/544) - PR: Add minimal required version of `traitlets`, by [@ccordoba12](https://github.com/ccordoba12)
+
+In this release 1 pull request was closed.
+
+----
+
+## Version 3.0.4 (2025-05-13)
+
+### Pull Requests Merged
+
+* [PR 538](https://github.com/spyder-ide/spyder-kernels/pull/538) - PR: Use Ubuntu 22.04 for testing on CIs because the 20.04 image was removed, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 536](https://github.com/spyder-ide/spyder-kernels/pull/536) - PR: Preserve case sensitivity of working directory when running files, by [@jsbautista](https://github.com/jsbautista)
+
+In this release 2 pull requests were closed.
+
+----
+
+## Version 3.0.3 (2025-02-05)
+
+### Pull Requests Merged
+
+* [PR 530](https://github.com/spyder-ide/spyder-kernels/pull/530) - PR: Correctly process Pdb commands available in `cmdqueue`, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 527](https://github.com/spyder-ide/spyder-kernels/pull/527) - PR: Use an older Ubuntu version on CIs, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 526](https://github.com/spyder-ide/spyder-kernels/pull/526) - PR: Filter frames that come from Spyder-kernels in tracebacks and fix tracebacks in Python 3.8, by [@ccordoba12](https://github.com/ccordoba12)
+
+In this release 3 pull requests were closed.
+
+----
+
+## Version 3.0.2 (2024-12-04)
+
+### Pull Requests Merged
+
+* [PR 524](https://github.com/spyder-ide/spyder-kernels/pull/524) - PR: Improve release instructions for the new backporting workflow, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 521](https://github.com/spyder-ide/spyder-kernels/pull/521) - PR: Add logic to handle traceback color configuration, by [@dalthviz](https://github.com/dalthviz)
+
+In this release 2 pull requests were closed.
+
+----
+
+## Version 3.0.1 (2024-10-29)
+
+### Pull Requests Merged
+
+* [PR 517](https://github.com/spyder-ide/spyder-kernels/pull/517) - PR: Manually register the Matplotlib inline backend in case it hasn't, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 514](https://github.com/spyder-ide/spyder-kernels/pull/514) - PR: Fix development version for the stable branch, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 510](https://github.com/spyder-ide/spyder-kernels/pull/510) - PR: Replace Quansight logo by CZI one in Readme, by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 508](https://github.com/spyder-ide/spyder-kernels/pull/508) - PR: Update workflows to run in the `3.x` branch (CI), by [@ccordoba12](https://github.com/ccordoba12)
+* [PR 506](https://github.com/spyder-ide/spyder-kernels/pull/506) - PR: Make `glob` and `loc` kwargs of `debug_exec`, by [@impact27](https://github.com/impact27)
+* [PR 504](https://github.com/spyder-ide/spyder-kernels/pull/504) - PR: Update workflow actions (CI), by [@mrclary](https://github.com/mrclary)
+* [PR 503](https://github.com/spyder-ide/spyder-kernels/pull/503) - PR: Update `load_dicom` to accommodate Pydicom 3.0, by [@mrclary](https://github.com/mrclary)
+
+In this release 7 pull requests were closed.
+
+----
+
 ## Version 3.0.0 (2024-08-29)
 
 ### New features

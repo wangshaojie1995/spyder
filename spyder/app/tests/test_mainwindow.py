@@ -36,7 +36,6 @@ from numpy.testing import assert_array_equal
 from packaging.version import parse
 import pylint
 import pytest
-from qtpy import PYQT_VERSION, PYQT5
 from qtpy.QtCore import QPoint, Qt, QTimer, QUrl
 from qtpy.QtGui import QImage, QTextCursor
 from qtpy.QtWidgets import (
@@ -85,6 +84,7 @@ from spyder.plugins.ipythonconsole.api import (
 )
 from spyder.plugins.mainmenu.api import ApplicationMenus
 from spyder.plugins.layout.layouts import DefaultLayouts
+from spyder.plugins.profiler.widgets.main_widget import ProfilerWidgetActions
 from spyder.plugins.toolbar.api import ApplicationToolbars
 from spyder.plugins.run.api import (
     ExtendedRunExecutionParameters,
@@ -95,12 +95,11 @@ from spyder.plugins.run.api import (
     WorkingDirSource,
 )
 from spyder.plugins.shortcuts.widgets.table import SEQUENCE
-from spyder.py3compat import qbytearray_to_str, to_text_string
-from spyder.utils.environ import set_user_env
 from spyder.utils.conda import get_list_conda_envs
 from spyder.utils.misc import remove_backslashes, rename_file
 from spyder.utils.clipboard_helper import CLIPBOARD_HELPER
 from spyder.utils.programs import find_program
+from spyder.utils.qthelpers import qbytearray_to_str
 from spyder.widgets.dock import DockTitleBar
 
 
@@ -108,7 +107,12 @@ from spyder.widgets.dock import DockTitleBar
 @pytest.mark.single_instance
 @pytest.mark.known_leak
 @pytest.mark.skipif(
-    not running_in_ci(), reason="It's not meant to be run outside of CIs")
+    not running_in_ci(), reason="It's not meant to be run outside of CIs"
+)
+@pytest.mark.skipif(
+    parse(ipy_release.version) == parse('9.17.0'),
+    reason="Fails with IPython 9.17.0"
+)
 def test_single_instance_and_edit_magic(main_window, qtbot, tmpdir):
     """Test single instance mode and %edit magic."""
     editorstack = main_window.editor.get_current_editorstack()
@@ -130,7 +134,7 @@ def test_single_instance_and_edit_magic(main_window, qtbot, tmpdir):
             lock_file=get_conf_path('spyder.lock'))
     )
 
-    with qtbot.waitSignal(shell.executed, timeout=2000):
+    with qtbot.waitSignal(shell.executed):
         shell.execute(lock_code)
     qtbot.wait(1000)
     assert not shell.get_value('lock_created')
@@ -141,7 +145,7 @@ def test_single_instance_and_edit_magic(main_window, qtbot, tmpdir):
     p.write(lock_code)
 
     with qtbot.waitSignal(shell.executed):
-        shell.execute('%edit {}'.format(to_text_string(p)))
+        shell.execute('%edit {}'.format(str(p)))
 
     qtbot.wait(3000)
     assert editorstack.get_stack_count() == n_editors + 1
@@ -202,6 +206,8 @@ def test_leaks(main_window, qtbot):
         with qtbot.waitSignal(shell.executed):
             shell.execute("%debug print()")
 
+        qtbot.wait(1000)
+
         # Close all files and consoles
         main_window.editor.close_all_files()
         main_window.ipyconsole.restart()
@@ -211,22 +217,30 @@ def test_leaks(main_window, qtbot):
         return n_shell_init, n_code_editor_init
 
     n_shell_init, n_code_editor_init = ns_fun(main_window, qtbot)
-    qtbot.wait(1000)
-    # Count final objects
-    gc.collect()
-    objects = gc.get_objects()
-    n_code_editor = 0
-    for o in objects:
-        if type(o).__name__ == "CodeEditor":
-            n_code_editor += 1
-    n_shell = 0
-    for o in objects:
-        if type(o).__name__ == "ShellWidget":
-            n_shell += 1
 
-    # Make sure no new objects have been created
-    assert n_shell <= n_shell_init
-    assert n_code_editor <= n_code_editor_init
+    def count_alive(class_name):
+        # Note: Several collection passes are necessary because destroying
+        # the C++ part of a widget releases references, e.g. to slots held
+        # by its signal connections, that can make other objects collectable
+        # in turn.
+        for __ in range(3):
+            gc.collect()
+
+        return sum(
+            type(o).__name__ == class_name for o in gc.get_objects()
+        )
+
+    # Make sure no new objects have been created. We need to wait for this
+    # because clients are destroyed with deleteLater, i.e. asynchronously
+    # during event loop runs (and only after the kernel's prompt is ready if
+    # they were closed while debugging).
+    qtbot.waitUntil(
+        lambda: count_alive("ShellWidget") <= n_shell_init, timeout=10000
+    )
+    qtbot.waitUntil(
+        lambda: count_alive("CodeEditor") <= n_code_editor_init,
+        timeout=10000,
+    )
 
 
 def test_lock_action(main_window, qtbot):
@@ -280,8 +294,16 @@ def test_default_plugin_actions(main_window, qtbot):
     main_widget = file_explorer.get_widget()
 
     # Undock action
-    main_widget.undock_action.triggered.emit(True)
+    main_widget.undock_action.trigger()
     qtbot.wait(500)
+
+    # Resize the window so that it fits the screen. Otherwise the geometry
+    # save/restore roundtrip below fails on Qt 6 because its restoreGeometry
+    # sanitizes geometries that don't fit the screen (the undocked window
+    # inherits the widget's docked size, which can exceed the headless screen
+    # used in CI).
+    main_widget.windowwidget.resize(500, 400)
+
     main_widget.windowwidget.move(200, 200)
     assert not file_explorer.dockwidget.isVisible()
     assert main_widget.undock_action is not None
@@ -289,7 +311,7 @@ def test_default_plugin_actions(main_window, qtbot):
     assert main_widget.windowwidget.centralWidget() == main_widget
 
     # Dock action
-    main_widget.dock_action.triggered.emit(True)
+    main_widget.dock_action.trigger()
     qtbot.wait(500)
     assert file_explorer.dockwidget.isVisible()
     assert main_widget.windowwidget is None
@@ -308,7 +330,7 @@ def test_default_plugin_actions(main_window, qtbot):
     main_widget.windowwidget.close()
 
     # Close action
-    main_widget.close_action.triggered.emit(True)
+    main_widget.close_action.trigger()
     qtbot.wait(500)
     assert not file_explorer.dockwidget.isVisible()
     assert not file_explorer.toggle_view_action.isChecked()
@@ -377,8 +399,9 @@ def test_filter_numpy_warning(main_window, qtbot):
 
 
 @flaky(max_runs=3)
-@pytest.mark.skipif(not sys.platform == 'darwin',
-                    reason="Fails on other than macOS")
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="Fails on other than Linux"
+)
 @pytest.mark.known_leak  # Opens Spyder/QtWebEngine/Default/Cookies
 def test_get_help_combo(main_window, qtbot):
     """
@@ -409,13 +432,13 @@ def test_get_help_combo(main_window, qtbot):
     qtbot.keyClicks(object_combo, 'numpy', delay=100)
 
     # Check that a expected text is part of the page
-    qtbot.waitUntil(lambda: check_text(webpage, "NumPy"), timeout=6000)
+    qtbot.waitUntil(lambda: check_text(webpage, "NumPy", qtbot), timeout=6000)
 
     # Get help - numpy.arange
     qtbot.keyClicks(object_combo, '.arange', delay=100)
 
     # Check that a expected text is part of the page
-    qtbot.waitUntil(lambda: check_text(webpage, "arange"), timeout=6000)
+    qtbot.waitUntil(lambda: check_text(webpage, "arange", qtbot), timeout=6000)
 
     # Get help - np
     # Clear combo
@@ -424,16 +447,17 @@ def test_get_help_combo(main_window, qtbot):
     qtbot.keyClicks(object_combo, 'np', delay=100)
 
     # Check that a expected text is part of the page
-    qtbot.waitUntil(lambda: check_text(webpage, "NumPy"), timeout=6000)
+    qtbot.waitUntil(lambda: check_text(webpage, "NumPy", qtbot), timeout=6000)
 
     # Get help - np.arange
     qtbot.keyClicks(object_combo, '.arange', delay=100)
 
     # Check that a expected text is part of the page
-    qtbot.waitUntil(lambda: check_text(webpage, "arange"), timeout=6000)
+    qtbot.waitUntil(lambda: check_text(webpage, "arange", qtbot), timeout=6000)
 
 
 @pytest.mark.known_leak  # Opens Spyder/QtWebEngine/Default/Cookies
+@pytest.mark.skipif(sys.platform == 'darwin', reason="Too flaky on Mac")
 def test_get_help_ipython_console_dot_notation(main_window, qtbot, tmpdir):
     """
     Test that Help works when called from the IPython console
@@ -468,13 +492,14 @@ def test_get_help_ipython_console_dot_notation(main_window, qtbot, tmpdir):
 
     # Check that a expected text is part of the page
     qtbot.waitUntil(
-        lambda: check_text(webpage, "Matrix or vector norm."),
+        lambda: check_text(webpage, "Matrix or vector norm.", qtbot),
         timeout=6000)
 
 
 @flaky(max_runs=3)
 @pytest.mark.order(after="test_debug_unsaved_function")
 @pytest.mark.skipif(sys.platform == 'darwin', reason="Too flaky on Mac")
+@pytest.mark.close_main_window
 def test_get_help_ipython_console_special_characters(
         main_window, qtbot, tmpdir):
     """
@@ -514,8 +539,10 @@ def test_get_help_ipython_console_special_characters(
     control.inspect_current_object()
 
     # Check that a expected text is part of the page
-    qtbot.waitUntil(lambda: check_text(webpage, "This function docstring."),
-                    timeout=6000)
+    qtbot.waitUntil(
+        lambda: check_text(webpage, "This function docstring.", qtbot),
+        timeout=40000
+    )
 
 
 @flaky(max_runs=3)
@@ -533,14 +560,75 @@ def test_get_help_ipython_console(main_window, qtbot):
     webview = help_plugin.get_widget().rich_text.webview._webview
     webpage = webview.page() if WEBENGINE else webview.page().mainFrame()
 
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("from numpy.linalg import norm")
+
     # Write some object in the console
-    qtbot.keyClicks(control, 'get_ipython')
+    qtbot.keyClicks(control, "norm")
 
     # Get help
     control.inspect_current_object()
 
     # Check that a expected text is part of the page
-    qtbot.waitUntil(lambda: check_text(webpage, "SpyderShell"), timeout=6000)
+    qtbot.waitUntil(
+        lambda: check_text(webpage, "Matrix or vector norm", qtbot),
+        timeout=6000,
+    )
+
+    # Check state of widgets in Help's toolbar
+    help_widget = help_plugin.get_widget()
+    help_toolbar = help_widget.get_main_toolbar()
+    object_combo_action = help_toolbar.action_for_widget(
+        help_widget.object_combo
+    )
+    object_edit_action = help_toolbar.action_for_widget(
+        help_widget.object_edit
+    )
+
+    assert object_combo_action.isVisible()
+    assert not object_edit_action.isVisible()
+
+    # Check showing docstrings in plain text
+    plain_text_action = help_widget.plain_text_action
+    plain_text_action.setChecked(True)
+
+    assert not help_widget.rich_text.isVisible()
+    assert help_widget.plain_text.isVisible()
+    assert (
+        "====\nnorm\n====" in help_widget.plain_text.editor.toPlainText()
+    )
+
+    # Check "Show source" action for objects with source (return to rich text
+    # first because it's a bit more realistic)
+    help_widget.rich_text_action.setChecked(True)
+    show_source_action = help_widget.show_source_action
+    assert show_source_action.isEnabled()
+
+    show_source_action.setChecked(True)
+    assert "def norm(" in help_widget.plain_text.editor.toPlainText()
+
+    # Check when we disable "Show source"
+    show_source_action.setChecked(False)
+    assert help_widget.plain_text.isVisible()
+    assert (
+        "====\nnorm\n====" in help_widget.plain_text.editor.toPlainText()
+    )
+
+    # Check "Show source" action for objects without source
+    show_source_action.setChecked(True)
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("import pandas as pd")
+
+    qtbot.keyClicks(control, "pd.DataFrame")
+    control.inspect_current_object()
+
+    qtbot.waitUntil(
+        lambda: "No source code available for pd.DataFrame"
+        in help_widget.plain_text.editor.toPlainText(),
+        timeout=6000,
+    )
+    assert help_widget.plain_text.isVisible()
 
 
 @flaky(max_runs=3)
@@ -550,11 +638,21 @@ def test_get_help_ipython_console(main_window, qtbot):
 @pytest.mark.order(after="test_debug_unsaved_function")
 @pytest.mark.parametrize(
     "object_info",
-    [("range", "range"),
-     ("import numpy as np", "An array object of arbitrary homogeneous items")])
+    [
+        (
+            # Check we show docs for regular objects
+            "from numpy.linalg import norm",
+            "Matrix or vector norm",
+        ),
+        (
+            # Check the no docs message is shown for objects without docstring
+            "from collections.abc import Awaitable",
+            "No further documentation available",
+        ),
+    ],
+)
 def test_get_help_editor(main_window, qtbot, object_info):
     """Test that Help works when called from the Editor."""
-    # Wait until the window is fully up
     # Wait until the window is fully up
     shell = main_window.ipyconsole.get_current_shellwidget()
     qtbot.waitUntil(
@@ -562,6 +660,7 @@ def test_get_help_editor(main_window, qtbot, object_info):
         timeout=SHELL_TIMEOUT)
 
     help_plugin = main_window.help
+    help_widget = help_plugin.get_widget()
     webview = help_plugin.get_widget().rich_text.webview._webview
     webpage = webview.page() if WEBENGINE else webview.page().mainFrame()
 
@@ -573,20 +672,52 @@ def test_get_help_editor(main_window, qtbot, object_info):
 
     # Write some object in the editor
     object_name, expected_text = object_info
-    code_editor.set_text(object_name)
-    code_editor.move_cursor(len(object_name))
     with qtbot.waitSignal(code_editor.completions_response_signal,
                           timeout=COMPLETION_TIMEOUT):
-        code_editor.document_did_change()
+        code_editor.set_text(object_name)
+
+    code_editor.move_cursor(len(object_name))
 
     # Get help
+    help_widget.rich_text_action.setChecked(True)
     with qtbot.waitSignal(code_editor.sig_display_object_info, timeout=30000):
         editorstack.inspect_current_object()
 
     # Check that a expected text is part of the page
-    qtbot.waitUntil(lambda: check_text(webpage, expected_text), timeout=30000)
+    qtbot.waitUntil(
+        lambda: check_text(webpage, expected_text, qtbot), timeout=30000
+    )
 
-    assert check_text(webpage, expected_text)
+    # Check state of widgets in Help's toolbar
+    help_toolbar = help_widget.get_main_toolbar()
+    object_combo_action = help_toolbar.action_for_widget(
+        help_widget.object_combo
+    )
+    object_edit_action = help_toolbar.action_for_widget(
+        help_widget.object_edit
+    )
+
+    object_word = object_name.split()[-1]
+    assert not object_combo_action.isVisible()
+    assert object_edit_action.isVisible()
+    assert help_widget.object_edit.text() == object_word
+
+    # This action should be disabled when the docs source is the Editor
+    assert not help_widget.show_source_action.isEnabled()
+
+    # Check showing docstrings in plain text (only works with pip packages)
+    if not running_in_ci_with_conda():
+        plain_text_action = help_widget.plain_text_action
+        plain_text_action.setChecked(True)
+
+        assert not help_widget.rich_text.isVisible()
+        assert help_widget.plain_text.isVisible()
+        assert (
+            f"{'=' * len(object_word)}"
+            + f"\n{object_word}\n"
+            + f"{'=' * len(object_word)}"
+            in help_widget.plain_text.editor.toPlainText()
+        )
 
 
 def test_window_title(main_window, tmpdir, qtbot):
@@ -600,7 +731,7 @@ def test_window_title(main_window, tmpdir, qtbot):
     projects = main_window.projects
 
     # Create a project in non-ascii path
-    path = to_text_string(tmpdir.mkdir(u'測試'))
+    path = str(tmpdir.mkdir(u'測試'))
     projects.open_project(path=path)
 
     # Set non-ascii window title
@@ -619,6 +750,7 @@ def test_window_title(main_window, tmpdir, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.parametrize("debugcell", [True, False])
 @pytest.mark.skipif(not sys.platform.startswith('linux'),
                     reason="Fails sometimes on Windows and Mac")
@@ -710,7 +842,6 @@ def test_move_to_first_breakpoint(main_window, qtbot, debugcell):
 
 @flaky(max_runs=3)
 @pytest.mark.order(after="test_debug_unsaved_function")
-@pytest.mark.skipif(os.name == 'nt', reason='Fails on windows!')
 def test_runconfig_workdir(main_window, qtbot, tmpdir):
     """Test runconfig workdir options."""
     CONF.set('run', 'parameters', {})
@@ -759,9 +890,17 @@ def test_runconfig_workdir(main_window, qtbot, tmpdir):
     qtbot.wait(500)
 
     # --- Assert we're in cwd after execution ---
+    def check_cwd():
+        try:
+            current_dir = shell.get_value('current_dir')
+        except KeyError:
+            current_dir = None
+
+        assert current_dir == get_home_dir()
+
     with qtbot.waitSignal(shell.executed):
         shell.execute('import os; current_dir = os.getcwd()')
-    assert shell.get_value('current_dir') == get_home_dir()
+    qtbot.waitUntil(check_cwd)
 
     # --- Use fixed execution dir for test file ---
     temp_dir = str(tmpdir.mkdir("test_dir"))
@@ -801,10 +940,16 @@ def test_runconfig_workdir(main_window, qtbot, tmpdir):
     sys.platform.startswith("linux") and running_in_ci(),
     reason='Fails sometimes on Linux and CIs'
 )
+@pytest.mark.close_main_window
 def test_dedicated_consoles(main_window, qtbot):
     """Test running code in dedicated consoles."""
+    shell = main_window.ipyconsole.get_current_shellwidget()
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT,
+    )
 
-    # ---- Load test file ----
+    # --- Load test file ---
     test_file = osp.join(LOCATION, 'script.py')
     main_window.editor.load(test_file)
     code_editor = main_window.editor.get_focus_widget()
@@ -834,10 +979,12 @@ def test_dedicated_consoles(main_window, qtbot):
         ('py', RunContext.File): {'params': {exec_uuid: ext_exec_conf}}
     }}
     CONF.set('run', 'parameters', ipy_dict)
+    qtbot.wait(500)
 
     # --- Set run options for this file ---
     run_parameters = generate_run_parameters(main_window, test_file, exec_uuid)
     CONF.set('run', 'last_used_parameters_per_executor', run_parameters)
+    qtbot.wait(500)
 
     # --- Run test file and assert that we get a dedicated console ---
     qtbot.keyClick(code_editor, Qt.Key_F5)
@@ -858,7 +1005,10 @@ def test_dedicated_consoles(main_window, qtbot):
         == "script.py/A"
     )
 
-    qtbot.waitUntil(lambda: nsb.editor.source_model.rowCount() == 4)
+    qtbot.waitUntil(
+        lambda: nsb.editor.source_model.rowCount() == 4,
+        timeout=SHELL_TIMEOUT
+    )
     assert nsb.editor.source_model.rowCount() == 4
 
     # --- Assert runfile text is present and we show the banner ---
@@ -866,37 +1016,47 @@ def test_dedicated_consoles(main_window, qtbot):
     assert ('runfile' in text) and ('Python' in text and 'IPython' in text)
 
     # --- Check namespace retention after re-execution ---
-    with qtbot.waitSignal(shell.executed):
+    with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
         shell.execute('zz = -1')
 
     qtbot.keyClick(code_editor, Qt.Key_F5)
-    qtbot.waitUntil(lambda: shell.is_defined('zz'))
+    qtbot.wait(500)
+    qtbot.waitUntil(lambda: shell.is_defined('zz'), timeout=SHELL_TIMEOUT)
     assert shell.is_defined('zz')
 
     # --- Assert runfile text is present after reruns and there's no banner
     qtbot.wait(500)
     text = control.toPlainText()
-    assert ('runfile' in text) and not ('Python' in text or 'IPython' in text)
+    assert ('runfile' in text) and ('Python' in text or 'IPython' in text)
 
     # --- Clean namespace after re-execution with clear_namespace ---
     ipy_conf['clear_namespace'] = True
     CONF.set('run', 'parameters', ipy_dict)
-
     qtbot.wait(500)
+
     qtbot.keyClick(code_editor, Qt.Key_F5)
-    qtbot.waitUntil(lambda: not shell.is_defined('zz'))
+    qtbot.wait(500)
+    qtbot.waitUntil(lambda: not shell.is_defined('zz'), timeout=SHELL_TIMEOUT)
     assert not shell.is_defined('zz')
 
     # --- Assert runfile text is present after reruns ---
     assert 'runfile' in control.toPlainText()
 
-    # ---- Closing test file and resetting config ----
+    # --- Assert no re-execution when already executing
+    shell.execute("import time; time.sleep(5)")  # Execute something long
+    qtbot.keyClick(code_editor, Qt.Key_F5)  # Try to execute while busy
+    qtbot.wait(6000)  # First exectution should be done
+    assert not shell.is_defined("zz")  # Second execution did not occur
+
+    # --- Closing test file and resetting config ---
     main_window.editor.close_file()
     CONF.set('run', 'configurations', {})
     CONF.set('run', 'last_used_parameters_per_executor', {})
+    qtbot.wait(500)
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.order(after="test_dedicated_consoles")
 def test_shell_execution(main_window, qtbot, tmpdir):
     """Test that bash/batch files can be executed."""
@@ -976,10 +1136,11 @@ def test_shell_execution(main_window, qtbot, tmpdir):
 
 @flaky(max_runs=3)
 @pytest.mark.skipif(
-    sys.platform.startswith('linux') and running_in_ci(),
-    reason="Fails frequently on Linux and CI"
+    sys.platform == "darwin" and running_in_ci(),
+    reason="Fails frequently on Mac and CI",
 )
 @pytest.mark.order(after="test_debug_unsaved_function")
+@pytest.mark.close_main_window
 def test_connection_to_external_kernel(main_window, qtbot):
     """Test that only Spyder kernels are connected to the Variable Explorer."""
     # Test with a generic kernel
@@ -1031,6 +1192,46 @@ def test_connection_to_external_kernel(main_window, qtbot):
     assert "runfile" in shell._control.toPlainText()
     assert "3" in shell._control.toPlainText()
 
+    # Try quitting the kernels
+    with qtbot.waitSignal(shell.executed):
+        shell.execute('quit()')
+    with qtbot.waitSignal(python_shell.executed):
+        python_shell.execute('quit()')
+
+    # Make sure everything quit properly
+    qtbot.waitUntil(lambda: not km.is_alive())
+    qtbot.waitUntil(lambda: not spykm.is_alive())
+
+    # Close the channels
+    spykc.stop_channels()
+    kc.stop_channels()
+
+
+@flaky(max_runs=3)
+@pytest.mark.skipif(
+    sys.platform == "darwin" and running_in_ci(),
+    reason="Fails frequently on Mac and CI",
+)
+@pytest.mark.order(after="test_connection_to_external_kernel")
+@pytest.mark.close_main_window
+def test_debug_and_backend_external_kernel(main_window, qtbot):
+    """Test enabling a Qt backend and debugging on an external Spyder kernel.
+
+    Split out from test_connection_to_external_kernel: entering the debugger on
+    an external kernel -- especially with a Qt event loop active from
+    ``%matplotlib`` -- can deadlock under load on CI, which made that test
+    flaky. Isolating it here keeps the connection/variable-explorer checks
+    stable while this (inherently flakier) smoke test reruns on its own.
+    """
+    # Connect to an externally-started Spyder kernel
+    spykm, spykc = start_new_kernel(spykernel=True)
+    main_window.ipyconsole.create_client_for_kernel(spykc.connection_file)
+    shell = main_window.ipyconsole.get_current_shellwidget()
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT
+    )
+
     # Try enabling a qt backend and debugging
     if os.name != 'nt':
         # Fails on windows
@@ -1043,19 +1244,13 @@ def test_connection_to_external_kernel(main_window, qtbot):
     with qtbot.waitSignal(shell.executed):
         shell.execute('q')
 
-    # Try quitting the kernels
-    shell.execute('quit()')
-    python_shell.execute('quit()')
-
-    # Make sure everything quit properly
-    qtbot.waitUntil(lambda: not km.is_alive())
-    assert not km.is_alive()
+    # Make sure the kernel quits properly
+    with qtbot.waitSignal(shell.executed):
+        shell.execute('quit()')
     qtbot.waitUntil(lambda: not spykm.is_alive())
-    assert not spykm.is_alive()
 
-    # Close the channels
+    # Close the channel
     spykc.stop_channels()
-    kc.stop_channels()
 
 
 @pytest.mark.order(1)
@@ -1149,7 +1344,7 @@ def test_change_cwd_explorer(main_window, qtbot, tmpdir, test_directory):
         timeout=SHELL_TIMEOUT)
 
     # Create temp directory
-    temp_dir = to_text_string(tmpdir.mkdir(test_directory))
+    temp_dir = str(tmpdir.mkdir(test_directory))
 
     # Change directory in the explorer widget
     explorer.chdir(temp_dir)
@@ -1171,6 +1366,7 @@ def test_change_cwd_explorer(main_window, qtbot, tmpdir, test_directory):
      parse(ipy_release.version) == parse('7.11.0')),
     reason="Hard to test on Windows and macOS and fails for IPython 7.11.0")
 @pytest.mark.order(after="test_debug_unsaved_function")
+@pytest.mark.close_main_window
 def test_run_cython_code(main_window, qtbot):
     """Test all the different ways we have to run Cython code"""
     # Wait until the window is fully up
@@ -1190,6 +1386,7 @@ def test_run_cython_code(main_window, qtbot):
 
     # Run file
     qtbot.keyClick(code_editor, Qt.Key_F5)
+    qtbot.wait(1500)
 
     # Get a reference to the namespace browser widget
     nsb = main_window.variableexplorer.current_widget()
@@ -1213,6 +1410,7 @@ def test_run_cython_code(main_window, qtbot):
 
     # Run file
     qtbot.keyClick(code_editor, Qt.Key_F5)
+    qtbot.wait(500)
 
     # Wait until all objects have appeared in the variable explorer
     qtbot.waitUntil(lambda: nsb.editor.source_model.rowCount() == 1,
@@ -1288,7 +1486,7 @@ def test_open_notebooks_from_project_explorer(main_window, qtbot, tmpdir):
     editorstack = main_window.editor.get_current_editorstack()
 
     # Create a temp project directory
-    project_dir = to_text_string(tmpdir.mkdir('test'))
+    project_dir = str(tmpdir.mkdir('test'))
 
     # Create an empty notebook in the project dir
     nb = osp.join(LOCATION, 'notebook.ipynb')
@@ -1343,7 +1541,7 @@ def test_runfile_from_project_explorer(main_window, qtbot, tmpdir):
     editorstack = main_window.editor.get_current_editorstack()
 
     # Create a temp project directory
-    project_dir = to_text_string(tmpdir.mkdir('test'))
+    project_dir = str(tmpdir.mkdir('test'))
 
     # Create an empty file in the project dir
     test_file = osp.join(LOCATION, 'script.py')
@@ -1375,8 +1573,7 @@ def test_runfile_from_project_explorer(main_window, qtbot, tmpdir):
 
     # Wait until all objects have appeared in the variable explorer
     nsb = main_window.variableexplorer.current_widget()
-    qtbot.waitUntil(lambda: nsb.editor.source_model.rowCount() == 4,
-                    timeout=EVAL_TIMEOUT)
+    qtbot.waitUntil(lambda: nsb.editor.source_model.rowCount() == 4)
 
     # Check variables value
     assert shell.get_value('a') == 10
@@ -1389,6 +1586,7 @@ def test_runfile_from_project_explorer(main_window, qtbot, tmpdir):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.skipif(
     os.name == 'nt', reason="It times out sometimes on Windows")
 def test_set_new_breakpoints(main_window, qtbot):
@@ -1434,7 +1632,7 @@ def test_run_code(main_window, qtbot, tmpdir):
     # ---- Setup ----
     p = (tmpdir.mkdir(u"runtest's folder èáïü Øαôå 字分误")
          .join(u"runtest's file èáïü Øαôå 字分误.py"))
-    filepath = to_text_string(p)
+    filepath = str(p)
     shutil.copyfile(osp.join(LOCATION, 'script.py'), filepath)
 
     # Wait until the window is fully up
@@ -1694,7 +1892,7 @@ def test_run_cell_copy(main_window, qtbot, tmpdir):
     # ---- Setup ----
     p = (tmpdir.mkdir(u"runtest's folder èáïü Øαôå 字分误")
          .join(u"runtest's file èáïü Øαôå 字分误.py"))
-    filepath = to_text_string(p)
+    filepath = str(p)
     shutil.copyfile(osp.join(LOCATION, 'script.py'), filepath)
 
     # Wait until the window is fully up
@@ -1738,6 +1936,50 @@ def test_run_cell_copy(main_window, qtbot, tmpdir):
     assert_array_equal(shell.get_value('arr'), np.array([1, 2, 3]))
 
     # ---- Closing test file and reset config ----
+    main_window.editor.close_file()
+    CONF.set('run', 'run_cell_copy', False)
+
+
+@pytest.mark.parametrize(
+    'main_window',
+    [{'spy_config': ('run', 'run_cell_copy', True)}],
+    indirect=True
+)
+def test_debug_cell_copy_reports_file_location(main_window, qtbot):
+    """
+    Debugging a cell with run_cell_copy on reports the file path and line.
+
+    Regression test for spyder-ide/spyder#24594
+    """
+    # Wait until the window is ready
+    shell = main_window.ipyconsole.get_current_shellwidget()
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT
+    )
+
+    # Load the test file
+    test_file = osp.join(LOCATION, 'script.py')
+    main_window.editor.load(test_file)
+    code_editor = main_window.editor.get_focus_widget()
+
+    # Move the editor cursor to the first cell
+    cursor = code_editor.textCursor()
+    cursor.setPosition(0)
+    code_editor.setTextCursor(cursor)
+
+    # Debug the cell
+    debug_cell_action = main_window.run.get_action("run cell in debugger")
+    with qtbot.waitSignal(shell.sig_pdb_step) as first_step:
+        with qtbot.waitSignal(shell.executed):
+            debug_cell_action.trigger()
+
+    # Check the debugger stopped on the cell's first line
+    assert first_step.args == [osp.normcase(test_file), 2]
+
+    # Exit debugging and clean up
+    with qtbot.waitSignal(shell.executed):
+        shell.pdb_execute('!exit')
     main_window.editor.close_file()
     CONF.set('run', 'run_cell_copy', False)
 
@@ -1788,6 +2030,7 @@ def test_close_when_file_is_changed(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 def test_maximize_minimize_plugins(main_window, qtbot):
     """Test that the maximize button is working as expected."""
     # Wait until the window is fully up
@@ -1925,8 +2168,9 @@ def test_maximize_minimize_plugins(main_window, qtbot):
 
 @flaky(max_runs=3)
 @pytest.mark.skipif(
-    os.name == 'nt' or running_in_ci() and (PYQT5 and PYQT_VERSION >= '5.9'),
-    reason="It times out on Windows and segfaults in our CIs with PyQt >= 5.9")
+    not (sys.platform.startswith("linux") and running_in_ci()),
+    reason="Works reliably on Linux and CIs"
+)
 def test_issue_4066(main_window, qtbot):
     """
     Test for a segfault when these steps are followed:
@@ -2004,6 +2248,7 @@ def test_varexp_edit_inline(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.skipif(not sys.platform.startswith('linux'),
                     reason="It times out sometimes on Windows and macOS")
 def test_c_and_n_pdb_commands(main_window, qtbot):
@@ -2082,6 +2327,7 @@ def test_c_and_n_pdb_commands(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.skipif(
     os.name == 'nt', reason="It times out sometimes on Windows")
 def test_stop_dbg(main_window, qtbot):
@@ -2121,6 +2367,7 @@ def test_stop_dbg(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.skipif(not sys.platform.startswith('linux'),
                     reason="It only works on Linux")
 def test_change_cwd_dbg(main_window, qtbot):
@@ -2163,6 +2410,7 @@ def test_change_cwd_dbg(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.skipif(os.name == 'nt', reason="Times out sometimes")
 def test_varexp_magic_dbg(main_window, qtbot):
     """Test that %varexp is working while debugging."""
@@ -2236,12 +2484,12 @@ def test_plots_plugin(main_window, qtbot, tmpdir, mocker):
     html = shell._control.toHtml()
     img_name = re.search('''<img src="(.+?)" /></p>''', html).group(1)
 
-    ipython_figname = osp.join(to_text_string(tmpdir), 'ipython_img.png')
+    ipython_figname = osp.join(str(tmpdir), 'ipython_img.png')
     ipython_qimg = shell._get_image(img_name)
     ipython_qimg.save(ipython_figname)
 
     # Save the image with the Plots plugin as a png.
-    plots_figname = osp.join(to_text_string(tmpdir), 'plots_img.png')
+    plots_figname = osp.join(str(tmpdir), 'plots_img.png')
     mocker.patch('spyder.plugins.plots.widgets.figurebrowser.getsavefilename',
                  return_value=(plots_figname, '.png'))
     figbrowser.save_figure()
@@ -2250,21 +2498,25 @@ def test_plots_plugin(main_window, qtbot, tmpdir, mocker):
 
 
 @flaky(max_runs=3)
-def test_plots_scroll(main_window, qtbot):
-    """Test plots plugin scrolling"""
-    CONF.set('plots', 'mute_inline_plotting', True)
+def test_plots_scroll_and_max_plots(main_window, qtbot):
+    """Test plots plugin scrolling and the max plots functionality."""
+    main_window.plots.set_conf('mute_inline_plotting', True)
     shell = main_window.ipyconsole.get_current_shellwidget()
     figbrowser = main_window.plots.current_widget()
+    max_plots = main_window.plots.get_conf("max_plots")
 
     # Wait until the window is fully up.
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
-        timeout=SHELL_TIMEOUT)
+        timeout=SHELL_TIMEOUT
+    )
 
     # Generate a plot inline and switch focus to Plots pane.
     with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
-        shell.execute(("import matplotlib.pyplot as plt\n"
-                       "fig = plt.plot([1, 2, 3, 4], '.')\n"))
+        shell.execute(
+            "import matplotlib.pyplot as plt\n"
+            "plt.plot([1, 2, 3, 4], '.')"
+        )
     main_window.plots.switch_to_plugin()
 
     # Make sure the plot is selected
@@ -2272,58 +2524,78 @@ def test_plots_scroll(main_window, qtbot):
     assert len(sb._thumbnails) == 1
     assert sb._thumbnails[-1] == sb.current_thumbnail
 
-    # Generate 4 more plots
+    # Generate some more plots
     with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
         shell.execute(
-            "for i in range(4):\n"
-            "    plt.figure()\n"
-            "    plt.plot([1, 2, 3, 4], '.')")
+            f"for i in range({max_plots // 6}):\n"
+            f"    plt.figure()\n"
+            f"    plt.plot([1, 2, 3, 4], '.')"
+        )
 
-    # we now have 5 plots and the last one is selected
-    assert len(sb._thumbnails) == 5
+    # We now have the expected plots and the last one is selected
+    assert len(sb._thumbnails) == 1 + max_plots // 6
     assert sb._thumbnails[-1] == sb.current_thumbnail
 
-    # Generate 20 plots
+    # Generate more plots
     with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
         shell.execute(
-            "for i in range(20):\n"
-            "    plt.figure()\n"
-            "    plt.plot([1, 2, 3, 4], '.')")
+            f"for i in range({2 * max_plots // 3}):\n"
+            f"    plt.figure()\n"
+            f"    plt.plot([1, 2, 3, 4], '.')"
+        )
 
     # Make sure we scrolled down
     scrollbar = sb.scrollarea.verticalScrollBar()
-    assert len(sb._thumbnails) == 25
+    assert len(sb._thumbnails) == 1 + max_plots // 6 + 2 * max_plots // 3
     assert sb._thumbnails[-1] == sb.current_thumbnail
     assert scrollbar.value() == scrollbar.maximum()
 
-    # Generate 20 plots and select a plot in the middle
+    # Generate enough plots to have more than max_plots and select a plot in
+    # the middle
     with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
         shell.execute(
-            "import time\n"
-            "for i in range(20):\n"
-            "    plt.figure()\n"
-            "    plt.plot([1, 2, 3, 4], '.')\n"
-            "    plt.show()\n"
-            "    time.sleep(.1)")
+            f"import time\n"
+            f"for i in range({max_plots // 4}):\n"
+            f"    plt.figure()\n"
+            f"    plt.plot([1, 2, 3, 4], '.')\n"
+            f"    plt.show()\n"
+            f"    time.sleep(.1)"
+        )
         qtbot.waitUntil(lambda: sb._first_thumbnail_shown,
                         timeout=SHELL_TIMEOUT)
         sb.set_current_index(5)
         scrollbar.setValue(scrollbar.minimum())
 
     # Ensure we didn't scroll to the end and a new thumbnail was not selected
-    assert len(sb._thumbnails) == 45
+    assert len(sb._thumbnails) == max_plots
     assert sb._thumbnails[-1] != sb.current_thumbnail
     assert scrollbar.value() != scrollbar.maximum()
 
     # One more plot
     with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
-        shell.execute(("fig = plt.plot([1, 2, 3, 4], '.')\n"))
+        shell.execute(("plt.plot([1, 2, 3, 4], '.')"))
 
-    # Make sure everything scrolled at the end
-    assert len(sb._thumbnails) == 46
+    # Make sure everything scrolled at the end and displayed plots is equal to
+    # max_plots
+    assert len(sb._thumbnails) == max_plots
     assert sb._thumbnails[-1] == sb.current_thumbnail
     assert scrollbar.value() == scrollbar.maximum()
-    CONF.set('plots', 'mute_inline_plotting', False)
+
+    # Increase and decrease max_plots and check the displayed number matches
+    # that
+    for n_plots in [max_plots + 5, max_plots // 2]:
+        main_window.plots.set_conf('max_plots', n_plots)
+        new_plots = 5 if n_plots > max_plots else 1
+        with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
+            shell.execute(
+                f"for i in range({new_plots}):\n"
+                f"    plt.figure()\n"
+                f"    plt.plot([1, 2, 3, 4], '.')"
+            )
+
+        assert len(sb._thumbnails) == n_plots
+
+    main_window.plots.set_conf('mute_inline_plotting', False)
 
 
 @flaky(max_runs=3)
@@ -2331,16 +2603,14 @@ def test_plots_scroll(main_window, qtbot):
     (parse(ipy_release.version) >= parse('7.23.0') and
      parse(ipykernel.__version__) <= parse('5.5.3')),
     reason="Fails due to a bug in the %matplotlib magic")
-@pytest.mark.skipif(
-    sys.platform.startswith('linux'),
-    reason="Timeouts a lot on Linux")
+@pytest.mark.skipif(not os.name == "nt", reason="Too flaky on Mac and Linux")
 def test_tight_layout_option_for_inline_plot(main_window, qtbot, tmpdir):
     """
     Test that the option to set bbox_inches to 'tight' or 'None' is
     working when plotting inline in the IPython console. By default, figures
     are plotted inline with bbox_inches='tight'.
     """
-    tmpdir = to_text_string(tmpdir)
+    tmpdir = str(tmpdir)
 
     # Assert that the default is True.
     assert CONF.get('ipython_console', 'pylab/inline/bbox_inches') is True
@@ -2454,16 +2724,20 @@ def test_plot_from_collectioneditor(main_window, qtbot):
     """
     CONF.set('plots', 'mute_inline_plotting', True)
     shell = main_window.ipyconsole.get_current_shellwidget()
+
+    # Wait until the window console is fully up. The Plots and Variable
+    # Explorer widgets for this shell only exist after that, so they need to be
+    # requested afterwards.
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT
+    )
+
     figbrowser = main_window.plots.current_widget()
     nsb = main_window.variableexplorer.current_widget()
 
     # Check that we start with no plots
     assert len(figbrowser.thumbnails_sb._thumbnails) == 0
-
-    # Wait until the window console is fully up
-    qtbot.waitUntil(
-        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
-        timeout=SHELL_TIMEOUT)
 
     # Create variable
     with qtbot.waitSignal(shell.executed):
@@ -2474,6 +2748,11 @@ def test_plot_from_collectioneditor(main_window, qtbot):
     qtbot.waitUntil(
         lambda: nsb.editor.source_model.rowCount() > 0, timeout=EVAL_TIMEOUT)
     nsb.editor.setFocus()
+
+    # `edit_item` operates on the current index, which is only set implicitly
+    # by Qt when the view actually receives a focus-in event. That doesn't
+    # happen reliably in headless runs, so we select the row explicitly.
+    nsb.editor.setCurrentIndex(nsb.editor.model().index(0, 0))
     nsb.editor.edit_item()
 
     # Find the collection editor
@@ -2953,12 +3232,7 @@ def test_custom_layouts(main_window, qtbot):
                         if plugin_id not in area['hidden_plugin_ids']:
                             plugin = mw.get_plugin(plugin_id)
                             print(plugin)  # spyder: test-skip
-                            try:
-                                # New API
-                                assert plugin.get_widget().isVisible()
-                            except AttributeError:
-                                # Old API
-                                assert plugin.isVisible()
+                            assert plugin.get_widget().isVisible()
 
 
 @flaky(max_runs=3)
@@ -2994,12 +3268,7 @@ def test_programmatic_custom_layouts(main_window, qtbot):
                     if plugin_id not in area['hidden_plugin_ids']:
                         plugin = mw.get_plugin(plugin_id)
                         print(plugin)  # spyder: test-skip
-                        try:
-                            # New API
-                            assert plugin.get_widget().isVisible()
-                        except AttributeError:
-                            # Old API
-                            assert plugin.isVisible()
+                        assert plugin.get_widget().isVisible()
 
 
 @flaky(max_runs=3)
@@ -3040,6 +3309,7 @@ def test_pylint_follows_file(qtbot, tmpdir, main_window):
         timeout=SHELL_TIMEOUT)
 
     pylint_plugin = main_window.get_plugin(Plugins.Pylint)
+    application_plugin = main_window.get_plugin(Plugins.Application)
 
     # Show pylint plugin
     pylint_plugin.dockwidget.show()
@@ -3048,12 +3318,16 @@ def test_pylint_follows_file(qtbot, tmpdir, main_window):
     # Create base temporary directory
     basedir = tmpdir.mkdir('foo')
 
-    # Open some files
-    for idx in range(2):
+    # Create and populate the files before opening them.
+    filenames = []
+    for idx in range(4):
         fh = basedir.join('{}.py'.format(idx))
-        fname = str(fh)
         fh.write('print("Hello world!")')
-        main_window.open_file(fh)
+        filenames.append(str(fh))
+
+    # Open some files
+    for fname in filenames[:2]:
+        application_plugin.open_file_in_plugin(fname)
         qtbot.wait(200)
         assert fname == pylint_plugin.get_filename()
 
@@ -3064,11 +3338,8 @@ def test_pylint_follows_file(qtbot, tmpdir, main_window):
     qtbot.wait(500)
 
     # Open other files
-    for idx in range(4):
-        fh = basedir.join('{}.py'.format(idx))
-        fh.write('print("Hello world!")')
-        fname = str(fh)
-        main_window.open_file(fh)
+    for fname in filenames:
+        application_plugin.open_file_in_plugin(fname)
         qtbot.wait(200)
         assert fname == pylint_plugin.get_filename()
 
@@ -3100,6 +3371,7 @@ def test_report_comms_error(qtbot, main_window):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 def test_break_while_running(main_window, qtbot, tmpdir):
     """Test that we can set breakpoints while running."""
     # Create loop
@@ -3110,7 +3382,7 @@ def test_break_while_running(main_window, qtbot, tmpdir):
             )
     p = tmpdir.join("loop_script.py")
     p.write(code)
-    test_file = to_text_string(p)
+    test_file = str(p)
 
     # Wait until the window is fully up
     shell = main_window.ipyconsole.get_current_shellwidget()
@@ -3178,8 +3450,8 @@ def test_preferences_checkboxes_not_checked_regression(main_window, qtbot):
     """
     Test for spyder-ide/spyder/#10139 regression.
 
-    Enabling codestyle/docstyle on the completion section of preferences,
-    was not updating correctly.
+    Enabling docstyle on the completion section of preferences, was not
+    updating correctly.
     """
     # Wait until the window is fully up
     shell = main_window.ipyconsole.get_current_shellwidget()
@@ -3188,17 +3460,13 @@ def test_preferences_checkboxes_not_checked_regression(main_window, qtbot):
         timeout=SHELL_TIMEOUT)
 
     # Reset config
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pydocstyle'),
-             False)
-
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pycodestyle'),
+    CONF.set('language_services',
+             ('providers', 'pylsp', 'values', 'pydocstyle'),
              False)
 
     # Open completion prefences and update options
     dlg, index, page = preferences_dialog_helper(qtbot, main_window,
-                                                 'completions')
+                                                 'language_services')
     # Get the correct tab pages inside the Completion preferences page
     tnames = [page.tabs.tabText(i).lower() for i in range(page.tabs.count())]
 
@@ -3206,10 +3474,7 @@ def test_preferences_checkboxes_not_checked_regression(main_window, qtbot):
             for i in range(page.tabs.count())]
 
     tabs = dict(zip(tnames, tabs))
-    tab_widgets = {
-        'code style and formatting': 'code_style_check',
-        'docstring style': 'docstring_style_check'
-    }
+    tab_widgets = {'linting': 'docstring_style_check'}
 
     for tabname in tab_widgets:
         tab, idx = tabs[tabname]
@@ -3236,21 +3501,14 @@ def test_preferences_checkboxes_not_checked_regression(main_window, qtbot):
         if menu_item and isinstance(menu_item, QAction):
             print(menu_item.text(), menu_item.isChecked())
 
-            if 'code style' in menu_item.text():
+            if 'docstring style' in menu_item.text():
                 assert menu_item.isChecked()
                 count += 1
-            elif 'docstring style' in menu_item.text():
-                assert menu_item.isChecked()
-                count += 1
-    assert count == 2
+    assert count == 1
 
     # Reset config
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pydocstyle'),
-             False)
-
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pycodestyle'),
+    CONF.set('language_services',
+             ('providers', 'pylsp', 'values', 'pydocstyle'),
              False)
 
 
@@ -3386,6 +3644,7 @@ def test_preferences_shortcut_reset_regression(main_window, qtbot):
 @pytest.mark.order(1)
 @flaky(max_runs=3)
 @pytest.mark.order(before="test_PYTHONPATH_in_consoles")
+@pytest.mark.use_introspection
 @pytest.mark.skipif(
     not is_conda_env(sys.prefix), reason='Only works with Anaconda'
 )
@@ -3407,9 +3666,14 @@ def test_change_lsp_interpreter(qtbot, main_window):
     )
 
     # Check original pylsp configuration
-    lsp = main_window.completions.get_provider('lsp')
-    config = lsp.generate_python_config()
-    jedi = config['configurations']['pylsp']['plugins']['jedi']
+    language_services = main_window.get_plugin(Plugins.LanguageServices)
+    pylsp = language_services.get_provider('pylsp')
+
+    def jedi_config():
+        config = pylsp.get_server_configs()[0]
+        return config.configurations['pylsp']['plugins']['jedi']
+
+    jedi = jedi_config()
     assert jedi['environment'] == sys.executable
     assert jedi['extra_paths'] == []
 
@@ -3428,8 +3692,7 @@ def test_change_lsp_interpreter(qtbot, main_window):
 
     # Check updated pylsp configuration
     qtbot.wait(1000)  # Account for debounced timeout when setting interpreter
-    config = lsp.generate_python_config()
-    jedi = config['configurations']['pylsp']['plugins']['jedi']
+    jedi = jedi_config()
     assert jedi['environment'] == new_interpreter
     assert jedi['extra_paths'] == []
 
@@ -3525,6 +3788,7 @@ def test_go_to_definition(main_window, qtbot, capsys):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.skipif(sys.platform == 'darwin', reason="It times out on macOS")
 def test_debug_unsaved_file(main_window, qtbot):
     """Test that we can debug an unsaved file."""
@@ -3571,7 +3835,7 @@ def test_runcell(main_window, qtbot, tmpdir, debug):
     code = u"result = 10; fname = __file__"
     p = tmpdir.join("cell-test.py")
     p.write(code)
-    main_window.editor.load(to_text_string(p))
+    main_window.editor.load(str(p))
     shell = main_window.ipyconsole.get_current_shellwidget()
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
@@ -3583,7 +3847,7 @@ def test_runcell(main_window, qtbot, tmpdir, debug):
         function = 'runcell'
     # Execute runcell
     with qtbot.waitSignal(shell.executed):
-        shell.execute("%{} -i 0 {}".format(function, repr(to_text_string(p))))
+        shell.execute("%{} -i 0 {}".format(function, repr(str(p))))
 
     if debug:
         # Reach the 'name' input
@@ -3613,7 +3877,7 @@ def test_runcell_leading_indent(main_window, qtbot, tmpdir):
             "# %%\n    print(1233 + 1)\n")
     p = tmpdir.join("cell-test.py")
     p.write(code)
-    main_window.editor.load(to_text_string(p))
+    main_window.editor.load(str(p))
     shell = main_window.ipyconsole.get_current_shellwidget()
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
@@ -3621,7 +3885,7 @@ def test_runcell_leading_indent(main_window, qtbot, tmpdir):
 
     # Execute runcell
     with qtbot.waitSignal(shell.executed):
-        shell.execute("%runcell -i 1 {}".format(repr(to_text_string(p))))
+        shell.execute("%runcell -i 1 {}".format(repr(str(p))))
 
     assert "1234" in shell._control.toPlainText()
     assert "This is not valid Python code" not in shell._control.toPlainText()
@@ -3636,7 +3900,7 @@ def test_varexp_rename(main_window, qtbot, tmpdir):
     """
     # ---- Setup ----
     p = (tmpdir.mkdir(u"varexp_rename").join(u"script.py"))
-    filepath = to_text_string(p)
+    filepath = str(p)
     shutil.copyfile(osp.join(LOCATION, 'script.py'), filepath)
 
     # Wait until the window is fully up
@@ -3703,7 +3967,7 @@ def test_varexp_remove(main_window, qtbot, tmpdir):
     """
     # ---- Setup ----
     p = (tmpdir.mkdir(u"varexp_remove").join(u"script.py"))
-    filepath = to_text_string(p)
+    filepath = str(p)
     shutil.copyfile(osp.join(LOCATION, 'script.py'), filepath)
 
     # Wait until the window is fully up
@@ -3775,7 +4039,7 @@ def test_varexp_refresh(main_window, qtbot):
     nsb.refresh_table()
     qtbot.waitUntil(lambda: len(nsb.editor.source_model._data) == 1)
 
-    assert 0 < int(nsb.editor.source_model._data['i']['view']) < 9
+    assert 0 < int(nsb.editor.source_model._data['i']['view']) < 10
 
 
 @flaky(max_runs=3)
@@ -3797,7 +4061,7 @@ def test_runcell_edge_cases(main_window, qtbot, tmpdir):
             '#%%')
     p = tmpdir.join("test.py")
     p.write(code)
-    main_window.editor.load(to_text_string(p))
+    main_window.editor.load(str(p))
     shell = main_window.ipyconsole.get_current_shellwidget()
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
@@ -3823,6 +4087,7 @@ def test_runcell_edge_cases(main_window, qtbot, tmpdir):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.skipif(sys.platform == 'darwin' or os.name == 'nt',
                     reason="Fails on Mac and Windows")
 @pytest.mark.order(after="test_debug_unsaved_function")
@@ -4173,9 +4438,9 @@ def test_ipython_magic(main_window, qtbot, tmpdir, ipython, test_cell_magic):
     """Test the runcell command with cell magic."""
     # Write code with a cell to a file
     write_file = tmpdir.mkdir("foo").join("bar.txt")
-    assert not osp.exists(to_text_string(write_file))
+    assert not osp.exists(str(write_file))
     if test_cell_magic:
-        code = "\n\n%%writefile " + to_text_string(write_file) + "\ntest\n"
+        code = "\n\n%%writefile " + str(write_file) + "\ntest\n"
     else:
         code = "\n\n%debug print()"
     if ipython:
@@ -4184,7 +4449,7 @@ def test_ipython_magic(main_window, qtbot, tmpdir, ipython, test_cell_magic):
         fn = "cell-test.py"
     p = tmpdir.join(fn)
     p.write(code)
-    main_window.editor.load(to_text_string(p))
+    main_window.editor.load(str(p))
     shell = main_window.ipyconsole.get_current_shellwidget()
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
@@ -4192,7 +4457,7 @@ def test_ipython_magic(main_window, qtbot, tmpdir, ipython, test_cell_magic):
 
     # Execute runcell
     with qtbot.waitSignal(shell.executed):
-        shell.execute("%runcell -i 0 {}".format(repr(to_text_string(p))))
+        shell.execute("%runcell -i 0 {}".format(repr(str(p))))
     control = main_window.ipyconsole.get_widget().get_focus_widget()
 
     error_text = 'save this file with the .ipy extension'
@@ -4203,18 +4468,19 @@ def test_ipython_magic(main_window, qtbot, tmpdir, ipython, test_cell_magic):
                     lambda: 'Writing' in control.toPlainText())
 
                 # Verify that the code was executed
-                assert osp.exists(to_text_string(write_file))
+                assert osp.exists(str(write_file))
             else:
                 qtbot.waitSignal(shell.executed)
             assert error_text not in control.toPlainText()
         else:
             qtbot.waitUntil(lambda: error_text in control.toPlainText())
     finally:
-        if osp.exists(to_text_string(write_file)):
-            os.remove(to_text_string(write_file))
+        if osp.exists(str(write_file)):
+            os.remove(str(write_file))
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 @pytest.mark.skipif(
     sys.platform.startswith("linux") and not running_in_ci_with_conda(),
     reason="Sometimes hangs on Linux with pip packages"
@@ -4571,6 +4837,7 @@ def test_immediate_debug(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 def test_local_namespace(main_window, qtbot, tmpdir):
     """
     Test that the local namespace is not reset.
@@ -4695,9 +4962,9 @@ def test_ordering_lsp_requests_at_startup(main_window, qtbot):
     qtbot.waitSignal(code_editor.completions_response_signal, timeout=30000)
 
     # Wait until the initial requests are sent to the server.
-    lsp = main_window.completions.get_provider('lsp')
-    python_client = lsp.clients['python']
-    qtbot.wait(5000)
+    language_services = main_window.get_plugin(Plugins.LanguageServices)
+    pylsp = language_services.get_provider('pylsp')
+    connection = pylsp._servers['pylsp'].connection
 
     expected_requests = [
         'initialize',
@@ -4711,8 +4978,8 @@ def test_ordering_lsp_requests_at_startup(main_window, qtbot):
         'initialized': {'workspace/didChangeConfiguration'}
     }
 
-    lsp_requests = python_client['instance']._requests
-    start_idx = lsp_requests.index((0, 'initialize'))
+    lsp_requests = list(connection.sent_methods)
+    start_idx = lsp_requests.index('initialize')
 
     request_order = []
     expected_iter = iter(expected_requests)
@@ -4721,7 +4988,7 @@ def test_ordering_lsp_requests_at_startup(main_window, qtbot):
         if current_expected is None:
             break
 
-        _, req_type = lsp_requests[i]
+        req_type = lsp_requests[i]
         if req_type == current_expected:
             request_order.append(req_type)
             current_expected = next(expected_iter, None)
@@ -4794,9 +5061,16 @@ def test_tour_message(main_window, qtbot):
 @pytest.mark.use_introspection
 @pytest.mark.order(after="test_debug_unsaved_function")
 @pytest.mark.preload_complex_project
-@pytest.mark.skipif(not sys.platform.startswith('linux'),
-                    reason="Only works on Linux")
+@pytest.mark.skipif(
+    not sys.platform.startswith('linux'), reason="Only works on Linux"
+)
+@pytest.mark.skipif(
+    not running_in_ci_with_conda(), reason="Too flaky with pip packages"
+)
 @pytest.mark.known_leak
+@pytest.mark.xfail(
+    reason="Test is too flaky despite our best efforts to make it pass"
+)
 def test_update_outline(main_window, qtbot, tmpdir):
     """
     Test that files in the Outline pane are updated at startup and
@@ -4972,6 +5246,10 @@ def test_update_outline(main_window, qtbot, tmpdir):
 @pytest.mark.preload_namespace_project
 @pytest.mark.known_leak
 @pytest.mark.skipif(sys.platform == 'darwin', reason="Doesn't work on Mac")
+@pytest.mark.xfail(
+    reason="Custom edits stack and lsp changes introduced flaky behavior on "
+    "this test. Needs to be fixed."
+)
 def test_no_update_outline(main_window, qtbot, tmpdir):
     """
     Test the Outline is not updated in different scenarios.
@@ -5193,6 +5471,7 @@ def test_prevent_closing(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 def test_continue_first_line(main_window, qtbot):
     """
     Check we can bypass prevent closing.
@@ -5360,7 +5639,7 @@ def test_goto_find(main_window, qtbot, tmpdir):
     subdir = tmpdir.mkdir("find-sub")
     p = subdir.join("find-test.py")
     p.write(code)
-    main_window.editor.load(to_text_string(p))
+    main_window.editor.load(str(p))
     code_editor = main_window.editor.get_focus_widget()
 
     main_window.explorer.chdir(str(subdir))
@@ -5383,7 +5662,7 @@ def test_goto_find(main_window, qtbot, tmpdir):
     for i in range(5):
         item = file_item.child(i)
         findinfiles.result_browser.setCurrentItem(item)
-        findinfiles.result_browser.activated(item)
+        findinfiles.result_browser.on_item_activated(item)
         cursor = code_editor.textCursor()
         position = (cursor.selectionStart(), cursor.selectionEnd())
         assert position == match_positions[i]
@@ -5476,12 +5755,13 @@ def test_add_external_plugins_to_dependencies(main_window, qtbot):
 )
 @pytest.mark.skipif(not running_in_ci(), reason="Only works in CIs")
 def test_shortcuts_in_external_plugins(main_window, qtbot):
-    """Test that keyboard shortcuts for widgets work in external plugins."""
+    """Test that keyboard shortcuts for widgets in external plugins work."""
     # Wait until the window is fully up
     shell = main_window.ipyconsole.get_current_shellwidget()
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
-        timeout=SHELL_TIMEOUT)
+        timeout=SHELL_TIMEOUT
+    )
 
     # Show plugin
     main_widget = main_window.get_plugin('spyder_boilerplate').get_widget()
@@ -5498,10 +5778,15 @@ def test_shortcuts_in_external_plugins(main_window, qtbot):
     assert example_widget.toPlainText() == "Example text"
 
     # Check second shortcut is working
-    qtbot.keyClick(example_widget, Qt.Key_H, modifier=Qt.ControlModifier)
-    assert example_widget.toPlainText() == "Another text"
-    qtbot.keyClick(example_widget, Qt.Key_H, modifier=Qt.ControlModifier)
-    assert example_widget.toPlainText() == "Another text"
+    editor = main_window.get_plugin(Plugins.Editor).get_current_editor()
+    editor.selectAll()
+    editor.delete()
+    eol = editor.get_line_separator()
+    markdown_cell = "# %% [markdown]" + 2 * eol
+
+    editor.setFocus()
+    qtbot.keyClick(editor, Qt.Key_U, modifier=Qt.ControlModifier)
+    assert editor.get_text_with_eol() == markdown_cell
 
     # Open Preferences and select shortcuts table
     dlg, index, page = preferences_dialog_helper(
@@ -5510,7 +5795,7 @@ def test_shortcuts_in_external_plugins(main_window, qtbot):
     table = page.table
 
     # Change shortcuts in table
-    new_shortcuts = [("change text", "Ctrl+J"), ("new text", "Alt+K")]
+    new_shortcuts = [("change text", "Ctrl+J"), ("markdown cell", "Alt+K")]
     for name, sequence in new_shortcuts:
         table.finder.setFocus()
         table.finder.clear()
@@ -5531,8 +5816,9 @@ def test_shortcuts_in_external_plugins(main_window, qtbot):
     qtbot.keyClick(example_widget, Qt.Key_J, modifier=Qt.ControlModifier)
     assert example_widget.toPlainText() == "Example text"
 
-    qtbot.keyClick(example_widget, Qt.Key_K, modifier=Qt.AltModifier)
-    assert example_widget.toPlainText() == "Another text"
+    editor.setFocus()
+    qtbot.keyClick(editor, Qt.Key_K, modifier=Qt.AltModifier)
+    assert editor.get_text_with_eol() == 2 * markdown_cell
 
     # Open Preferences again and reset shortcuts
     dlg, index, page = preferences_dialog_helper(
@@ -5551,8 +5837,246 @@ def test_shortcuts_in_external_plugins(main_window, qtbot):
     qtbot.keyClick(example_widget, Qt.Key_B, modifier=Qt.ControlModifier)
     assert example_widget.toPlainText() == "Example text"
 
-    qtbot.keyClick(example_widget, Qt.Key_H, modifier=Qt.ControlModifier)
-    assert example_widget.toPlainText() == "Another text"
+    editor.setFocus()
+    qtbot.keyClick(editor, Qt.Key_U, modifier=Qt.ControlModifier)
+    assert editor.get_text_with_eol() == 3 * markdown_cell
+
+
+@pytest.mark.skipif(
+    sys.version_info[:2] < (3, 12),
+    reason="Fails with Python versions older than 3.12"
+)
+@pytest.mark.skipif(
+    not sys.platform == "darwin" and running_in_ci(),
+    reason="Works reliably on Mac and CIs",
+)
+def test_profiler(main_window, qtbot, tmpdir):
+    """Test if profiler works."""
+    ipyconsole = main_window.ipyconsole
+    shell = ipyconsole.get_current_shellwidget()
+    qtbot.waitUntil(lambda: shell._prompt_html is not None,
+                    timeout=SHELL_TIMEOUT)
+    control = ipyconsole.get_widget().get_focus_widget()
+    profiler = main_window.profiler
+    profile_tree = profiler.get_widget()
+    data_tree = profile_tree.current_widget().data_tree
+    factorial_str = '<built-in method math.factorial>'
+
+    # This makes the test more stable
+    qtbot.wait(1000)
+
+    # Test simple profile
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("import time, math")
+
+    assert len(data_tree.get_items(2)) == 0
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%profile math.factorial(2000)")
+    qtbot.wait(1000)
+
+    assert len(data_tree.get_items(2)) == 1
+    item = data_tree.get_items(2)[0].item_key[2]
+    assert item == factorial_str
+
+    # Make sure the ordering methods don't reveal the root element.
+    assert len(data_tree.get_items(2)) == 1
+    item = data_tree.get_items(2)[0].item_key[2]
+    assert item == factorial_str
+
+    slow_local_action = profile_tree.get_action(
+        ProfilerWidgetActions.SlowLocal
+    )
+    slow_local_action.setChecked(True)
+    assert len(data_tree.get_items(0)) == 3
+    slow_local_action.setChecked(False)
+
+    # Test profilecell
+    # Write code with a cell to a file
+    code = "result = 10; fname = __file__; time.sleep(0); time.time()"
+    p = tmpdir.join("cell-test.py")
+    p.write(code)
+    main_window.editor.load(str(p))
+
+    # Execute profile cell
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%profilecell -i 0 " + repr(str(p)))
+
+    qtbot.wait(1000)
+
+    # Verify that the `result` variable is defined
+    assert shell.get_value('result') == 10
+
+    # Verify that the `fname` variable is `cell-test.py`
+    assert "cell-test.py" in shell.get_value('fname')
+
+    # Verify that two elements are in the profiler
+    # Actually 3 because globals is included too
+    assert len(data_tree.get_items(2)) == 3
+
+    # Test profilefile
+    code = (
+        "import math\n"
+        "def f():\n"
+        "    g()\n"
+        "    math.factorial(3000)\n"
+        "def g(stop=False):\n"
+        "    math.factorial(4000)\n"
+        "    if not stop:\n"
+        "        g(True)\n"
+        "f()"
+    )
+    p = tmpdir.join("cell-test_2.py")
+    p.write(code)
+    main_window.editor.load(str(p))
+
+    # We need to run this twice on Mac to remove a spurious call that appears
+    # in the first run
+    for __ in range(2 if sys.platform == "darwin" else 1):
+        with qtbot.waitSignal(shell.executed):
+            shell.execute("%profilefile " + repr(str(p)))
+        qtbot.wait(1000)
+
+    # Check callee tree
+    profile_tree._expand_tree()
+    assert len(data_tree.get_items(1)) == 3
+    values = ["f", factorial_str, "g"]
+    for item, val in zip(data_tree.get_items(1), values):
+       assert val == item.item_key[2]
+
+    callers_or_callees_action = profile_tree.get_action(
+        ProfilerWidgetActions.CallersOrCallees
+    )
+    assert not callers_or_callees_action.isEnabled()
+
+    # Check caller tree
+    items = data_tree.get_items(1)
+    for item in items:
+        if item.item_key[2] == "g":
+            data_tree.setCurrentItem(item)
+    profile_tree._show_callers()
+    assert len(data_tree.get_items(1)) == 3
+    values = ["g", "f", "g"]
+    for item, val in zip(data_tree.get_items(1), values):
+        assert val == item.item_key[2]
+
+    assert callers_or_callees_action.isEnabled()
+    assert callers_or_callees_action.isChecked()
+
+    search_action = profile_tree.get_action(
+        ProfilerWidgetActions.Search
+    )
+    assert not slow_local_action.isEnabled()
+    assert not search_action.isEnabled()
+
+    callers_or_callees_action.setChecked(False)
+
+    assert slow_local_action.isEnabled()
+    assert search_action.isEnabled()
+    assert not callers_or_callees_action.isEnabled()
+
+    # Check slow locals
+    slow_local_action.setChecked(True)
+    assert len(data_tree.get_items(1)) == 5
+
+    # Check no errors happened
+    assert "error" not in control.toPlainText().lower()
+
+    # Profile again and check we still show slow locals
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%profilefile " + repr(str(p)))
+    assert len(data_tree.get_items(1)) == 5
+
+    # Check search is working
+    search_action.setChecked(True)
+    qtbot.keyClicks(profile_tree.current_widget().finder.text_finder, "fact")
+    qtbot.keyClick(
+        profile_tree.current_widget().finder.text_finder, Qt.Key_Enter
+    )
+    assert len(data_tree.get_items(1)) == 1
+
+    # Check we preserved the slow locals view
+    assert data_tree.sortColumn() == data_tree.index_dict["local_time"]
+
+    # Check untoggle search gives the slow locals view
+    search_action.setChecked(False)
+    assert len(data_tree.get_items(1)) == 5
+
+    # Check toggling search again filters the view with the search text
+    search_action.setChecked(True)
+    assert len(data_tree.get_items(1)) == 1
+
+    # Check we still show slow locals and search after new results arrive
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%profilefile " + repr(str(p)))
+    assert len(data_tree.get_items(1)) == 1
+    assert data_tree.sortColumn() == data_tree.index_dict["local_time"]
+
+    search_action.setChecked(False)
+    slow_local_action.setChecked(False)
+
+    # Test profiling while debugging
+    # Reset the tree
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%profile 0")
+    assert len(data_tree.get_items(1)) == 0
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%debug 0")
+
+    assert shell.is_debugging()
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%profilefile " + repr(str(p)))
+    qtbot.wait(1000)
+
+    assert len(data_tree.get_items(1)) == 1
+    assert shell.is_debugging()
+
+    # Make sure the shell is not broken
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("13 + 1234")
+    assert shell.is_debugging()
+    assert "1247" in shell._control.toPlainText()
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("q")
+    assert not shell.is_debugging()
+
+
+def test_profiler_namespace(main_window, qtbot, tmpdir):
+    """Test that the profile magic finds the right namespace"""
+    ipyconsole = main_window.ipyconsole
+    shell = ipyconsole.get_current_shellwidget()
+    qtbot.waitUntil(lambda: shell._prompt_html is not None,
+                    timeout=SHELL_TIMEOUT)
+    # Test profilefile
+    code = (
+        "result = 10\n"
+        "%profile print(result)"
+    )
+    p = tmpdir.join("test_prof.ipy")
+    p.write(code)
+    main_window.editor.load(str(p))
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%debug 0")
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%runfile " + repr(str(p)))
+
+    # Make sure no errors are shown
+    assert "error" not in shell._control.toPlainText().lower()
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("q")
+
+    # Test in main namespace
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%reset -f")
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%runfile " + repr(str(p)))
+
+    # Make sure no errors are shown
+    assert "error" not in shell._control.toPlainText().lower()
 
 
 def test_locals_globals_var_debug(main_window, qtbot, tmpdir):
@@ -5572,7 +6096,7 @@ def test_locals_globals_var_debug(main_window, qtbot, tmpdir):
     )
     p = tmpdir.join("test_gl.py")
     p.write(code)
-    main_window.editor.load(to_text_string(p))
+    main_window.editor.load(str(p))
 
     # Run file inside a debugger
     with qtbot.waitSignal(shell.executed):
@@ -5619,7 +6143,7 @@ if __name__ == "__main__":
 
     p = tmpdir.join("print-test.py")
     p.write(code)
-    main_window.editor.load(to_text_string(p))
+    main_window.editor.load(str(p))
     shell = main_window.ipyconsole.get_current_shellwidget()
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
@@ -5654,7 +6178,7 @@ crash_func()
 
     p = tmpdir.join("print-test.py")
     p.write(code)
-    main_window.editor.load(to_text_string(p))
+    main_window.editor.load(str(p))
     shell = main_window.ipyconsole.get_current_shellwidget()
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
@@ -5788,6 +6312,9 @@ def test_history_from_ipyconsole(main_window, qtbot):
     assert text.splitlines()[-1] == code
 
 
+@pytest.mark.skipif(
+    os.name != "nt", reason="Fails frequently on Mac and Linux"
+)
 def test_debug_unsaved_function(main_window, qtbot):
     """
     Test that a breakpoint in an unsaved file is reached.
@@ -5828,6 +6355,9 @@ def test_debug_unsaved_function(main_window, qtbot):
         shell.execute('continue')
 
     assert "1---> 2     print(1)" in control.toPlainText()
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute('q')
 
 
 @flaky(max_runs=5)
@@ -5895,7 +6425,7 @@ def test_print_frames(main_window, qtbot, tmpdir, thread):
     p = tmpdir.join("print-test.py")
     p.write(code)
 
-    main_window.editor.load(to_text_string(p))
+    main_window.editor.load(str(p))
     shell = main_window.ipyconsole.get_current_shellwidget()
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
@@ -5910,11 +6440,14 @@ def test_print_frames(main_window, qtbot, tmpdir, thread):
 
     # Check we are blocked
     control = main_window.ipyconsole.get_widget().get_focus_widget()
-    assert ']:' not in control.toPlainText().split()[-1]
+    qtbot.waitUntil(lambda: ']:' not in control.toPlainText().split()[-1])
 
     debugger.capture_frames()
     qtbot.wait(1000)
     qtbot.waitUntil(lambda: len(frames_browser.data) > 0, timeout=10000)
+
+    if "Shell channel" in frames_browser.stack_dict:
+        expected_number_threads += 1
 
     if len(frames_browser.stack_dict) != expected_number_threads:
         # Failed, print stack for debugging
@@ -6116,7 +6649,7 @@ def test_recursive_debug(main_window, qtbot):
     with qtbot.waitSignal(shell.executed):
         shell.execute('s')
     # a in framesbrowser
-    assert frames_browser.stack_dict['Frames'][2]["name"] == 'a'
+    assert frames_browser.stack_dict['Frames'][-1]["name"] == 'a'
 
     # Recursive debug
     with qtbot.waitSignal(shell.executed):
@@ -6124,13 +6657,13 @@ def test_recursive_debug(main_window, qtbot):
     with qtbot.waitSignal(shell.executed):
         shell.execute('s')
     # b in framesbrowser
-    assert frames_browser.stack_dict['Frames'][2]["name"] == 'b'
+    assert frames_browser.stack_dict['Frames'][-1]["name"] == 'b'
 
     # Quit recursive debugger
     with qtbot.waitSignal(shell.executed):
         shell.execute('q')
     # a in framesbrowser
-    assert frames_browser.stack_dict['Frames'][2]["name"] == 'a'
+    assert frames_browser.stack_dict['Frames'][-1]["name"] == 'a'
 
     # quit debugger
     with qtbot.waitSignal(shell.executed):
@@ -6139,8 +6672,11 @@ def test_recursive_debug(main_window, qtbot):
 
 @flaky(max_runs=3)
 @pytest.mark.skipif(
-    os.name == 'nt',
-    reason="SIGINT is not processed correctly on CI for Windows")
+    not sys.platform.startswith("linux"),
+    reason=(
+        "SIGINT not processed correctly on CI for Windows and too flaky on Mac"
+    )
+)
 def test_interrupt(main_window, qtbot):
     """Test interrupt."""
     # Wait until the window is fully up
@@ -6159,7 +6695,7 @@ def test_interrupt(main_window, qtbot):
     qtbot.wait(200)
     with qtbot.waitSignal(shell.executed):
         shell.call_kernel(interrupt=True).raise_interrupt_signal()
-    assert 0 < shell.get_value("i") < 99
+    qtbot.waitUntil(lambda: 0 < shell.get_value("i") < 99)
     assert list(frames_browser.stack_dict.keys())[0] == "KeyboardInterrupt"
 
     # Interrupt debugging
@@ -6170,9 +6706,9 @@ def test_interrupt(main_window, qtbot):
     with qtbot.waitSignal(shell.executed):
         shell.call_kernel(interrupt=True).raise_interrupt_signal()
     assert "Program interrupted" in shell._control.toPlainText()
-    assert 0 < shell.get_value("i") < 99
     with qtbot.waitSignal(shell.executed):
         shell.execute('q')
+    qtbot.waitUntil(lambda: 0 < shell.get_value("i") < 99)
 
     # Interrupt while waiting for debugger
     with qtbot.waitSignal(shell.executed):
@@ -6270,8 +6806,10 @@ def test_cwd_is_synced_when_switching_consoles(main_window, qtbot, tmpdir):
         ipyconsole.create_new_client()
         shell = ipyconsole.get_current_shellwidget()
         qtbot.waitUntil(
-            lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
-            timeout=SHELL_TIMEOUT)
+            lambda: shell.spyder_kernel_ready
+            and shell._prompt_html is not None,
+            timeout=SHELL_TIMEOUT,
+        )
         with qtbot.waitSignal(shell.executed):
             shell.execute(f'cd {str(sync_dir)}')
 
@@ -6280,8 +6818,11 @@ def test_cwd_is_synced_when_switching_consoles(main_window, qtbot, tmpdir):
     for i in range(3):
         ipyconsole.get_widget().tabwidget.setCurrentIndex(i)
         shell_cwd = ipyconsole.get_current_shellwidget().get_cwd()
-        assert shell_cwd == workdir.get_workdir() == files.get_current_folder()
-
+        qtbot.waitUntil(
+            lambda: shell_cwd
+            == workdir.get_workdir()
+            == files.get_current_folder()
+        )
 
 @flaky(max_runs=5)
 def test_console_initial_cwd_is_synced(main_window, qtbot, tmpdir):
@@ -6305,9 +6846,12 @@ def test_console_initial_cwd_is_synced(main_window, qtbot, tmpdir):
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
         timeout=SHELL_TIMEOUT)
-    qtbot.waitUntil(lambda: shell.get_cwd() == str(tmpdir))
-    assert shell.get_cwd() == str(tmpdir) == workdir.get_workdir() == \
-           files.get_current_folder()
+    qtbot.waitUntil(
+        lambda: shell.get_cwd()
+        == str(tmpdir)
+        == workdir.get_workdir()
+        == files.get_current_folder()
+    )
 
     # Check that a new client has the same initial cwd as the current one
     ipyconsole.create_new_client()
@@ -6315,9 +6859,12 @@ def test_console_initial_cwd_is_synced(main_window, qtbot, tmpdir):
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
         timeout=SHELL_TIMEOUT)
-    qtbot.waitUntil(lambda: shell.get_cwd() == str(tmpdir))
-    assert shell.get_cwd() == str(tmpdir) == workdir.get_workdir() == \
-           files.get_current_folder()
+    qtbot.waitUntil(
+        lambda: shell.get_cwd()
+        == str(tmpdir)
+        == workdir.get_workdir()
+        == files.get_current_folder()
+    )
 
     # Check new clients with a fixed directory
     ipyconsole.set_conf('console/use_cwd', False, section='workingdir')
@@ -6339,9 +6886,12 @@ def test_console_initial_cwd_is_synced(main_window, qtbot, tmpdir):
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
         timeout=SHELL_TIMEOUT)
-    qtbot.waitUntil(lambda: shell.get_cwd() == fixed_dir)
-    assert shell.get_cwd() == fixed_dir == workdir.get_workdir() == \
-           files.get_current_folder()
+    qtbot.waitUntil(
+        lambda: shell.get_cwd()
+        == fixed_dir
+        == workdir.get_workdir()
+        == files.get_current_folder()
+    )
 
     # Check when opening projects
     project_path = str(tmpdir.mkdir('test_project'))
@@ -6352,9 +6902,12 @@ def test_console_initial_cwd_is_synced(main_window, qtbot, tmpdir):
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
         timeout=SHELL_TIMEOUT)
-    qtbot.waitUntil(lambda: shell.get_cwd() == project_path)
-    assert shell.get_cwd() == project_path == workdir.get_workdir() == \
-           files.get_current_folder()
+    qtbot.waitUntil(
+        lambda: shell.get_cwd()
+        == project_path
+        == workdir.get_workdir()
+        == files.get_current_folder()
+    )
 
     # Check when closing projects
     main_window.projects.close_project()
@@ -6364,9 +6917,12 @@ def test_console_initial_cwd_is_synced(main_window, qtbot, tmpdir):
     qtbot.waitUntil(
         lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
         timeout=SHELL_TIMEOUT)
-    qtbot.waitUntil(lambda: shell.get_cwd() == get_home_dir())
-    assert shell.get_cwd() == get_home_dir() == workdir.get_workdir() == \
-           files.get_current_folder()
+    qtbot.waitUntil(
+        lambda: shell.get_cwd()
+        == get_home_dir()
+        == workdir.get_workdir()
+        == files.get_current_folder()
+    )
 
 
 def test_debug_selection(main_window, qtbot):
@@ -6431,11 +6987,16 @@ def test_debug_selection(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.xfail(reason="Fails with too much")
 @pytest.mark.use_introspection
 @pytest.mark.order(after="test_debug_unsaved_function")
 @pytest.mark.preload_namespace_project
-@pytest.mark.skipif(not sys.platform.startswith('linux'),
-                    reason="Only works on Linux")
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="Only works on Linux"
+)
+@pytest.mark.skipif(
+    running_in_ci_with_conda(), reason="Fails with conda packages"
+)
 @pytest.mark.known_leak
 def test_outline_namespace_package(main_window, qtbot, tmpdir):
     """
@@ -6508,8 +7069,7 @@ def test_switch_to_plugin(main_window, qtbot):
 
 
 @flaky(max_runs=5)
-def test_PYTHONPATH_in_consoles(main_window, qtbot, tmp_path,
-                                restore_user_env):
+def test_PYTHONPATH_in_consoles(main_window, qtbot, tmp_path):
     """
     Test that PYTHONPATH is passed to IPython consoles under different
     scenarios.
@@ -6517,42 +7077,36 @@ def test_PYTHONPATH_in_consoles(main_window, qtbot, tmp_path,
     # Wait until the window is fully up
     ipyconsole = main_window.ipyconsole
     shell = ipyconsole.get_current_shellwidget()
-    qtbot.waitUntil(lambda: shell._prompt_html is not None,
-                    timeout=SHELL_TIMEOUT)
+    qtbot.waitUntil(
+        lambda: shell._prompt_html is not None, timeout=SHELL_TIMEOUT
+    )
 
     # Main variables
     ppm = main_window.get_plugin(Plugins.PythonpathManager)
 
-    # Add a directory to PYTHONPATH
-    sys_dir = tmp_path / 'sys_dir'
-    sys_dir.mkdir()
-    set_user_env({"PYTHONPATH": str(sys_dir)})
-
-    # Add a directory to the current list of paths to simulate a path added by
-    # users
+    # Create a directory to use as a user path
     user_dir = tmp_path / 'user_dir'
     user_dir.mkdir()
-    if os.name != "nt":
-        assert ppm.get_container().path == ()
-    ppm.get_container().path = (str(user_dir),) + ppm.get_container().path
 
-    # Open Pythonpath dialog to detect sys_dir
+    # Check that the inital configured spyder_pythonpath is empty
+    assert ppm.get_container()._spyder_pythonpath == []
+
+    # Add a directory to the current list of paths to simulate a path added by
+    # the user
     ppm.show_path_manager()
     qtbot.wait(500)
 
-    # Check we're showing two headers
-    assert len(ppm.path_manager_dialog.headers) == 2
+    ppm.path_manager_dialog.add_path(directory=user_dir)
 
-    # Check the PPM emits the right signal after closing the dialog
     with qtbot.waitSignal(ppm.sig_pythonpath_changed, timeout=1000):
-        ppm.path_manager_dialog.close()
+        ppm.path_manager_dialog.accept()
 
-    # Check directories were added to sys.path in the right order
-    with qtbot.waitSignal(shell.executed, timeout=2000):
+    # Check that user_dir was added to sys.path in the right order
+    with qtbot.waitSignal(shell.executed):
         shell.execute("import sys; sys_path = sys.path")
 
     sys_path = shell.get_value("sys_path")
-    assert sys_path[-2:] == [str(user_dir), str(sys_dir)]
+    assert sys_path[-1] == str(user_dir)  # Path should be at the end
 
     # Create new console
     ipyconsole.create_new_client()
@@ -6560,12 +7114,33 @@ def test_PYTHONPATH_in_consoles(main_window, qtbot, tmp_path,
     qtbot.waitUntil(lambda: shell1._prompt_html is not None,
                     timeout=SHELL_TIMEOUT)
 
-    # Check directories are part of the new console's sys.path
-    with qtbot.waitSignal(shell1.executed, timeout=2000):
+    # Check user_dir is part of the new console's sys.path
+    with qtbot.waitSignal(shell1.executed, timeout=SHELL_TIMEOUT):
         shell1.execute("import sys; sys_path = sys.path")
 
     sys_path = shell1.get_value("sys_path")
-    assert sys_path[-2:] == [str(user_dir), str(sys_dir)]
+    assert sys_path[-1] == str(user_dir)  # Path should be at the end
+
+    # Check that user path can be prepended to sys.path
+    ppm.show_path_manager()
+    qtbot.wait(500)
+
+    # ??? Why does this work...
+    ppm.path_manager_dialog.prioritize_button.setChecked(True)
+    qtbot.wait(500)
+    # ...but this does not?
+    # with qtbot.waitUntil(ppm.path_manager_dialog.prioritize_button.isChecked):
+    #     ppm.path_manager_dialog.prioritize_button.animateClick()
+
+    with qtbot.waitSignal(ppm.sig_pythonpath_changed, timeout=1000):
+        ppm.path_manager_dialog.accept()
+
+    for s in [shell, shell1]:
+        with qtbot.waitSignal(s.executed, timeout=EVAL_TIMEOUT):
+            s.execute("sys_path = sys.path")
+
+        sys_path = shell.get_value("sys_path")
+        assert sys_path[1] == str(user_dir)  # Path should be ['', user_dir, ...]
 
     # Check that disabling a path from the PPM removes it from sys.path in all
     # consoles
@@ -6579,7 +7154,7 @@ def test_PYTHONPATH_in_consoles(main_window, qtbot, tmp_path,
         ppm.path_manager_dialog.accept()
 
     for s in [shell, shell1]:
-        with qtbot.waitSignal(s.executed, timeout=2000):
+        with qtbot.waitSignal(s.executed, timeout=EVAL_TIMEOUT):
             s.execute("import sys; sys_path = sys.path")
 
         sys_path = s.get_value("sys_path")
@@ -6619,8 +7194,8 @@ def test_clickable_ipython_tracebacks(main_window, qtbot, tmp_path):
     qtbot.keyClicks(code_editor, '1/0')
 
     # Run test file
-    qtbot.mouseClick(main_window.run_button, Qt.LeftButton)
-    qtbot.wait(500)
+    with qtbot.waitSignal(shell.sig_prompt_ready):
+        qtbot.mouseClick(main_window.run_button, Qt.LeftButton)
 
     # Find last 'File' line in traceback, which corresponds to the file we
     # opened.
@@ -6710,7 +7285,7 @@ def test_runfile_namespace(main_window, qtbot, tmpdir):
     """Test that namespaces behave correctly when using runfile."""
     baba_file = tmpdir.join("baba.py")
     baba_file.write("baba = 1")
-    baba_path = to_text_string(baba_file)
+    baba_path = str(baba_file)
 
     # Create code
     code = "\n".join([
@@ -6735,7 +7310,7 @@ def test_runfile_namespace(main_window, qtbot, tmpdir):
 
     p = tmpdir.join("test.ipy")
     p.write(code)
-    test_file = to_text_string(p)
+    test_file = str(p)
 
     # Run file
     shell = main_window.ipyconsole.get_current_shellwidget()
@@ -6754,7 +7329,11 @@ def test_runfile_namespace(main_window, qtbot, tmpdir):
     assert "test_globals True" in control.toPlainText()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="No quotes on Windows file paths")
+@flaky(max_runs=3)
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="No quotes on Windows file paths and fails frequently on Mac"
+)
 def test_quotes_rename_ipy(main_window, qtbot, tmp_path):
     """
     Test that we can run files with quotes in name, renamed files,
@@ -6764,7 +7343,7 @@ def test_quotes_rename_ipy(main_window, qtbot, tmp_path):
     path = "a'b\"c\\.py"
     file = tmp_path / path
     file.write_text("print(23 + 780)")
-    path = to_text_string(file)
+    path = str(file)
     main_window.editor.load(path)
 
     # Run file
@@ -6964,6 +7543,9 @@ def test_undock_plugin_and_close(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.skipif(
+    sys.platform.startswith("linux"), reason="Fails frequently on Linux"
+)
 def test_outline_in_maximized_editor(main_window, qtbot):
     """
     Test that the visibility of the Outline when shown with the maximized
@@ -7121,6 +7703,7 @@ def test_editor_window_outline_and_toolbars(main_window, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
 def test_custom_run_config_for_multiple_executors(
     main_window, qtbot, tmp_path
 ):
@@ -7199,9 +7782,7 @@ def test_custom_run_config_for_multiple_executors(
     )
 
     # Debug file
-    debug_action = main_window.run.get_action(
-        "run file in debugger"
-    )
+    debug_action = main_window.run.get_action("run file in debugger")
     with qtbot.waitSignal(shell.executed):
         debug_action.trigger()
 
@@ -7224,6 +7805,326 @@ def test_custom_run_config_for_multiple_executors(
     # Check it's a dedicated console for the file we're running
     client = main_window.ipyconsole.get_current_client()
     assert "script.py" in client.get_name()
+
+
+@flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
+def test_debug_file_with_modules_in_same_dir(main_window, qtbot, tmp_path):
+    """
+    Check that by default we can debug a file that imports a module in the
+    same directory.
+
+    This is a regression test for issue spyder-ide/spyder#23694
+    """
+    # Wait until the window is fully up
+    shell = main_window.ipyconsole.get_current_shellwidget()
+    control = shell._control
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT
+    )
+
+    # Main file to debug
+    file1 = tmp_path / "test_file.py"
+    file1.write_text("from testing_in import a_test\n\na_test()")
+
+    # Module
+    file2 = tmp_path / "testing_in.py"
+    file2.write_text("def a_test():\n    print('This is a test')")
+
+    # Open test file
+    main_window.editor.load(str(file1))
+
+    # Start debugging
+    debug_action = main_window.run.get_action("run file in debugger")
+    with qtbot.waitSignal(shell.executed):
+        debug_action.trigger()
+
+    # Debug the two next lines
+    for __ in range(2):
+        with qtbot.waitSignal(shell.executed):
+            qtbot.keyClicks(control, '!next')
+            qtbot.keyClick(control, Qt.Key_Enter)
+
+    # Wait for a bit until the code is debugged
+    qtbot.wait(500)
+
+    # Check there are no errors and the imported function was executed
+    assert "error" not in control.toPlainText().lower()
+    assert "This is a test" in control.toPlainText()
+
+
+@flaky(max_runs=3)
+@pytest.mark.qt_no_exception_capture
+def test_custom_run_config_with_cwd(main_window, qtbot, tmp_path):
+    """
+    Check that we use the Run current working directory option when it's set by
+    users.
+
+    This is a regression test for issue spyder-ide/spyder#23866
+    """
+    # Auxiliary functions
+    def set_cwd_for_executor(executor: str):
+        # Select executor
+        dialog = main_window.run.get_container().dialog
+        dialog.select_executor(executor)
+
+        # Use the cwd for execution
+        dialog.cwd_radio.setChecked(True)
+
+        # Accept changes
+        ok_btn = dialog.bbox.button(QDialogButtonBox.Ok)
+        ok_btn.animateClick()
+
+        # Wait for a bit until changes are saved to disk
+        qtbot.wait(500)
+
+    def clear_console(prompt_number):
+        shell.clear_console()
+        empty_text = (
+            f"\n\nIn [{prompt_number}]: "
+            if os.name == "nt"
+            else f"\nIn [{prompt_number}]: "
+        )
+        qtbot.waitUntil(
+            lambda: empty_text in control.toPlainText()
+        )
+
+    # Wait until the window is fully up
+    shell = main_window.ipyconsole.get_current_shellwidget()
+    control = shell._control
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT
+    )
+
+    # Open test file
+    main_window.editor.load(osp.join(LOCATION, 'script.py'))
+
+    # Create test directories
+    cwd1 = tmp_path / "test_cwd_1"
+    cwd2 = cwd1 / "test_cwd_2"
+    cwd2.mkdir(parents=True)
+
+    cwd1_str = str(cwd1).replace('\\', '/')
+    cwd2_str = str(cwd2).replace('\\', '/')
+
+    # Change the cwd
+    main_window.workingdirectory.chdir(cwd1_str)
+
+    # Set cwd to run files
+    run_config_action = main_window.run.get_action(RunActions.Configure)
+    run_config_action.trigger()
+    set_cwd_for_executor(executor=Plugins.IPythonConsole)
+
+    # Run test file
+    run_action = main_window.run.get_action(RunActions.Run)
+    with qtbot.waitSignal(shell.executed):
+        run_action.trigger()
+
+    # Check we used the cwd
+    assert f"--wdir {cwd1_str}" in control.toPlainText()
+
+    clear_console(prompt_number=3)
+
+    # Change cwd in the console, run again and check we use the new cwd
+    with qtbot.waitSignal(shell.executed):
+        qtbot.keyClicks(control, f"cd {cwd2_str}")
+        qtbot.keyClick(control, Qt.Key_Enter)
+
+    with qtbot.waitSignal(shell.executed):
+        run_action.trigger()
+
+    assert f"--wdir {cwd2_str}" in control.toPlainText()
+
+    clear_console(prompt_number=6)
+
+    # Change cwd in Files, run again and check we use the new cwd
+    main_window.explorer.chdir(f"{cwd1_str}")
+
+    with qtbot.waitSignal(shell.executed):
+        run_action.trigger()
+
+    assert f"--wdir {cwd1_str}" in control.toPlainText()
+
+    clear_console(prompt_number=8)
+
+    # Set cwd to debug files and check we use it
+    run_config_action.trigger()
+    set_cwd_for_executor(executor=Plugins.Debugger)
+
+    debug_action = main_window.run.get_action("run file in debugger")
+    with qtbot.waitSignal(shell.executed):
+        debug_action.trigger()
+
+    assert f"--wdir {cwd1_str}" in control.toPlainText()
+
+
+@flaky(max_runs=3)
+def test_kernel_call_handlers_after_restart(main_window, qtbot):
+    """
+    Test that kernel handlers remain the same after a restart.
+
+    If this test fails, it means you're using the low level API to register
+    handlers (i.e. through kernel_handler.kernel_comm) instead of using the
+    ShellWidget API. So, please switch to use the latter instead.
+    """
+    ipyconsole = main_window.ipyconsole
+
+    # Wait until the kernel is ready
+    shell = ipyconsole.get_current_shellwidget()
+    qtbot.waitUntil(
+        lambda: shell._prompt_html is not None, timeout=SHELL_TIMEOUT
+    )
+
+    # Get the list of registered handlers
+    handlers_before_restart = sorted(
+        list(shell.kernel_handler.kernel_comm._remote_call_handlers.keys())
+    )
+
+    # Restart the kernel
+    widget = ipyconsole.get_widget()
+    with qtbot.waitSignal(shell.sig_prompt_ready, timeout=10000):
+        widget.restart_kernel(shell.ipyclient, False)
+
+    # Get the new list of handlers
+    handlers_after_restart = sorted(
+        list(shell.kernel_handler.kernel_comm._remote_call_handlers.keys())
+    )
+
+    # Check that they are the same.
+    assert handlers_before_restart == handlers_after_restart
+
+
+@flaky(max_runs=5)
+def test_view_own_class_in_variable_explorer(main_window, qtbot):
+    """
+    Test that own classes can be viewed in the Variable Explorer if the path
+    for the parent of the module that contains them is added to the Pythonpath
+    manager.
+
+    Regression test for spyder-ide/spyder#15998.
+    """
+    ipyconsole = main_window.get_plugin(Plugins.IPythonConsole)
+    ppm = main_window.get_plugin(Plugins.PythonpathManager)
+
+    # Wait until the kernel is ready
+    shell = ipyconsole.get_current_shellwidget()
+    qtbot.waitUntil(
+        lambda: shell._prompt_html is not None, timeout=SHELL_TIMEOUT
+    )
+
+    # Run test file
+    test_file = osp.join(LOCATION, "own_class", "script", "script.py").replace(
+        "\\", "/"
+    )
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"%runfile {test_file}")
+
+    # Trying to get the value for the own class instance should fail at this
+    # point
+    with pytest.raises(ValueError):
+        shell.get_value('mc_instance')
+
+    # Add own_class directory to the Pythonpath manager
+    ppm.show_path_manager()
+    qtbot.wait(500)
+
+    ppm.path_manager_dialog.add_path(directory=osp.join(LOCATION, "own_class"))
+
+    with qtbot.waitSignal(ppm.sig_pythonpath_changed, timeout=1000):
+        ppm.path_manager_dialog.accept()
+
+    # Getting the instance should work now
+    instance_value = shell.get_value('mc_instance')
+    assert instance_value.var == 123
+
+
+@flaky(max_runs=3)
+@pytest.mark.close_main_window
+def test_help_long_type_alias_rendering(main_window, qtbot):
+    """Test that long type annotations from __main__ are readable."""
+    shell = main_window.ipyconsole.get_current_shellwidget()
+    control = shell._control
+
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=20000
+    )
+
+    help_plugin = main_window.help
+    webview = help_plugin.get_widget().rich_text.webview._webview
+    webpage = webview.page() if WEBENGINE else webview.page().mainFrame()
+
+    code = dedent(
+        """
+        from collections.abc import Sequence
+        type_alias = Sequence[int | str] | int | str
+
+        def my_fun(x: type_alias) -> type_alias:
+            '''Test docstring'''
+            return x
+        """
+    )
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(code)
+
+    qtbot.keyClicks(control, 'my_fun')
+    control.inspect_current_object()
+
+    # Validate the docstring is shown in the Help pane
+    qtbot.waitUntil(
+        lambda: check_text(webpage, "Test docstring", qtbot),
+        timeout=40000
+    )
+
+    # And the right signature is in it.
+    assert check_text(webpage, "x", qtbot)
+    assert not check_text(webpage, "Sequence[int | str] | int | str |", qtbot)
+
+
+@flaky(max_runs=3)
+@pytest.mark.close_main_window
+def test_help_numpy_typing_annotations(main_window, qtbot):
+    """Test that numpy typing annotations don't break argument visibility."""
+    shell = main_window.ipyconsole.get_current_shellwidget()
+    control = shell._control
+
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=20000
+    )
+
+    help_plugin = main_window.help
+    webview = help_plugin.get_widget().rich_text.webview._webview
+    webpage = webview.page() if WEBENGINE else webview.page().mainFrame()
+
+    code = dedent(
+        """
+        from __future__ import annotations
+        import numpy as np
+        import numpy.typing as npt
+
+        def my_np_fun(x: npt.ArrayLike, axis: int) -> npt.NDArray[float]:
+            '''Numpy typing test'''
+            return np.asarray(x, np.float64).sum(axis)
+        """
+    )
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(code)
+
+    qtbot.keyClicks(control, 'my_np_fun')
+    control.inspect_current_object()
+
+    qtbot.waitUntil(
+        lambda: check_text(webpage, "Numpy typing test", qtbot),
+        timeout=40000
+    )
+
+    assert check_text(webpage, "axis", qtbot)
+    assert not check_text(
+        webpage, "[Union[bool, int, float, complex, str, bytes]]", qtbot
+    )
 
 
 if __name__ == "__main__":

@@ -17,12 +17,16 @@ from unittest.mock import Mock, MagicMock
 # Third party imports
 import pytest
 from flaky import flaky
+from lsprotocol import types as lsp
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import QVBoxLayout, QWidget
 
 # Local imports
 from spyder.config.base import get_conf_path, running_in_ci
+from spyder.plugins.editor.widgets.codeeditor.tests.conftest import (
+    record_requests,
+)
 from spyder.plugins.editor.widgets.editorstack import EditorStack
 from spyder.utils.stylesheet import APP_STYLESHEET
 from spyder.widgets.findreplace import FindReplace
@@ -38,7 +42,6 @@ HERE = osp.abspath(osp.dirname(__file__))
 def base_editor_bot(qtbot):
     editor_stack = EditorStack(None, [], False)
     editor_stack.set_find_widget(Mock())
-    editor_stack.set_io_actions(Mock(), Mock(), Mock(), Mock())
     return editor_stack
 
 
@@ -937,39 +940,46 @@ def test_ipython_files(base_editor_bot, qtbot):
 
     # Assert we transform IPython cells to valid Python code when opening
     # the file
-    with qtbot.waitSignal(editor.sig_perform_completion_request) as blocker:
+    with record_requests(editor) as requests:
         editor.document_did_open()
 
-    request_params = blocker.args[2]
-    assert 'get_ipython' in request_params['text']
+    request_params = requests[0][1]
+    assert 'get_ipython' in request_params.text_document.text
 
     # Assert we transform IPython cells to valid Python code when modifying
     # the file
-    with qtbot.waitSignal(editor.sig_perform_completion_request) as blocker:
-        editor.document_did_change()
+    cursor = editor.textCursor()
+    cursor.movePosition(QTextCursor.End)
+    with record_requests(editor) as requests:
+        cursor.insertText('\n# %%\n%%timeit 1+1\n')
+        editor._commit_pending_edit()
+        editor._server_requests_timer.stop()
+        editor._process_server_requests()
 
-    params = blocker.args[2]
-    assert 'get_ipython' in params['text']
+    params = requests[0][1]
+    assert 'get_ipython' in params.content_changes[0].text
 
     # Mock linting results for this file. This is actually what's returned by
     # Pyflakes.
     editor._diagnostics = [
-        {
-            'source': 'pyflakes',
-            'range': {
-                'start': {'line': 8, 'character': 0},
-                'end': {'line': 8, 'character': 19}
-            },
-            'message': "'numpy as np' imported but unused", 'severity': 2
-        },
-        {
-            'source': 'pyflakes',
-            'range': {
-                'start': {'line': 11, 'character': 0},
-                'end': {'line': 11, 'character': 47}
-            },
-            'message': "undefined name 'get_ipython'", 'severity': 1
-        }
+        lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=8, character=0),
+                end=lsp.Position(line=8, character=19),
+            ),
+            message="'numpy as np' imported but unused",
+            severity=lsp.DiagnosticSeverity.Warning,
+            source='pyflakes',
+        ),
+        lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=11, character=0),
+                end=lsp.Position(line=11, character=47),
+            ),
+            message="undefined name 'get_ipython'",
+            severity=lsp.DiagnosticSeverity.Error,
+            source='pyflakes',
+        ),
     ]
 
     # Setting them in the editor

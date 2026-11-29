@@ -19,8 +19,18 @@ import sys
 import qstylizer.style
 from qtpy.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt,
                          Signal)
-from qtpy.QtGui import (QBrush, QColor, QIcon, QPainter, QPainterPath, QPen,
-                        QPixmap, QRegion)
+from qtpy.QtGui import (
+    QBrush,
+    QColor,
+    QIcon,
+    QMoveEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QRegion,
+    QResizeEvent,
+)
 from qtpy.QtWidgets import (
     QAction,
     QApplication,
@@ -40,13 +50,14 @@ from qtpy.QtWidgets import (
 )
 
 # Local imports
+from spyder.api.plugins import Plugins
 from spyder.api.widgets.dialogs import SpyderDialogButtonBox
 from spyder.api.widgets.menus import SpyderMenu
 from spyder.api.widgets.mixins import SvgToScaledPixmap
 from spyder.api.translations import _
 from spyder.api.widgets.comboboxes import SpyderComboBox
+from spyder.plugins.editor.api.panel import PanelPosition
 from spyder.plugins.layout.layouts import DefaultLayouts
-from spyder.py3compat import to_binary_string
 from spyder.utils.icon_manager import ima
 from spyder.utils.image_path_manager import get_image_path
 from spyder.utils.palette import SpyderPalette
@@ -64,7 +75,7 @@ class FadingDialog(QDialog):
     sig_key_pressed = Signal()
 
     def __init__(self, parent, opacity, duration, easing_curve):
-        super(FadingDialog, self).__init__(parent)
+        super().__init__(parent)
 
         self.parent = parent
         self.opacity_min = min(opacity)
@@ -107,8 +118,7 @@ class FadingDialog(QDialog):
         self._fade_running = True
         self.effect = QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self.effect)
-        self.anim = QPropertyAnimation(
-                    self.effect, to_binary_string("opacity"))
+        self.anim = QPropertyAnimation(self.effect, b"opacity")
 
     # --- public api
     def fade_in(self, on_finished_connect):
@@ -158,8 +168,7 @@ class FadingCanvas(FadingDialog):
     def __init__(self, parent, opacity, duration, easing_curve, color,
                  tour=None):
         """Create a black semi transparent canvas that covers the app."""
-        super(FadingCanvas, self).__init__(parent, opacity, duration,
-                                           easing_curve)
+        super().__init__(parent, opacity, duration, easing_curve)
         self.parent = parent
         self.tour = tour
 
@@ -314,8 +323,7 @@ class FadingTipBox(FadingDialog):
     """Dialog that contains the text for each frame in the tour."""
     def __init__(self, parent, opacity, duration, easing_curve, tour=None,
                  color_top=None, color_back=None, combobox_background=None):
-        super(FadingTipBox, self).__init__(parent, opacity, duration,
-                                           easing_curve)
+        super().__init__(parent, opacity, duration, easing_curve)
         self.holder = self.anim  # needed for qt to work
         self.parent = parent
         self.tour = tour
@@ -750,19 +758,23 @@ class AnimatedTour(QWidget):
 
         for name in names:
             try:
-                base = name.split('.')[0]
-                try:
-                    temp = getattr(spy_window, name)
-                except AttributeError:
-                    temp = None
-                    # Check if it is the current editor
-                    if 'get_current_editor()' in name:
-                        temp = temp.get_current_editor()
-                        temp = getattr(temp, name.split('.')[-1])
-                    if temp is None:
-                        raise
+                temp = getattr(spy_window, name)
             except AttributeError:
-                temp = eval(f"spy_window.{name}")
+                temp = None
+                if 'get_current_editor()' in name:
+                    # In this case we need to run code to get a reference to
+                    # the objects we need.
+                    temp = eval(
+                        name,
+                        {},
+                        {
+                            "editor": spy_window.get_plugin(Plugins.Editor),
+                            "PanelPosition": PanelPosition,
+                        },
+                    )
+
+                if temp is None:
+                    raise
 
             widgets.append(temp)
 
@@ -1044,6 +1056,7 @@ class AnimatedTour(QWidget):
             else:
                 if not self.any_has_focus():
                     self.hide_tips()
+                    self.close_tour()
 
     def gain_focus(self):
         """Confirm if the tour regains focus and unhides the tips."""
@@ -1064,7 +1077,7 @@ class AnimatedTour(QWidget):
         return f
 
 
-class OpenTourDialog(QDialog, SvgToScaledPixmap):
+class OpenTourDialog(SvgToScaledPixmap, QDialog):
     """Initial widget with tour."""
 
     def __init__(self, parent, tour_function):
@@ -1238,11 +1251,11 @@ class OpenTourDialog(QDialog, SvgToScaledPixmap):
 
 class TourTestWindow(QMainWindow):
     """ """
-    sig_resized = Signal("QResizeEvent")
-    sig_moved = Signal("QMoveEvent")
+    sig_resized = Signal(QResizeEvent)
+    sig_moved = Signal(QMoveEvent)
 
     def __init__(self):
-        super(TourTestWindow, self).__init__()
+        super().__init__()
         self.setGeometry(300, 100, 400, 600)
         self.setWindowTitle('Exploring QMainWindow')
 
@@ -1266,7 +1279,7 @@ class TourTestWindow(QMainWindow):
 
         effect = QGraphicsOpacityEffect(self.button2)
         self.button2.setGraphicsEffect(effect)
-        self.anim = QPropertyAnimation(effect, to_binary_string("opacity"))
+        self.anim = QPropertyAnimation(effect, b"opacity")
         self.anim.setStartValue(0.01)
         self.anim.setEndValue(1.0)
         self.anim.setDuration(500)

@@ -8,9 +8,12 @@
 Plots Main Widget.
 """
 
+# Standard library imports
+import functools
+
 # Third party imports
 from qtpy.QtCore import Qt, Signal
-from qtpy.QtWidgets import QSpinBox
+from qtpy.QtWidgets import QSpinBox, QInputDialog
 from superqt.utils import signals_blocked
 
 # Local imports
@@ -21,7 +24,6 @@ from spyder.api.shellconnect.main_widget import ShellConnectMainWidget
 from spyder.plugins.plots.widgets.figurebrowser import FigureBrowser
 from spyder.utils.misc import getcwd_or_home
 from spyder.utils.palette import SpyderPalette
-from spyder.widgets.helperwidgets import PaneEmptyWidget
 
 
 MAIN_BG_COLOR = SpyderPalette.COLOR_BACKGROUND_1
@@ -46,6 +48,9 @@ class PlotsWidgetActions:
     ToggleShowPlotOutline = 'toggle_show_plot_outline_action'
     ToggleAutoFitPlotting = 'auto fit'
 
+    # Inputs
+    MaxPlots = 'max_plots_action'
+
 
 class PlotsWidgetMainToolbarSections:
     Edit = 'edit_section'
@@ -60,6 +65,20 @@ class PlotsWidgetToolbarItems:
 # --- Widgets
 # ----------------------------------------------------------------------------
 class PlotsWidget(ShellConnectMainWidget):
+
+    # PluginMainWidget API
+    SHOW_MESSAGE_WHEN_EMPTY = True
+    IMAGE_WHEN_EMPTY = "plots"
+    MESSAGE_WHEN_EMPTY = _("No plots to show")
+    DESCRIPTION_WHEN_EMPTY = _(
+        "Run plot-generating code in the Editor or IPython console to see "
+        "your figures appear here. This pane only supports static images, so "
+        "it can't display interactive plots like Bokeh, Plotly or Altair."
+    )
+    SHOW_INFO_MESSAGE = True
+    HELP_URL = "https://docs.spyder-ide.org/current/panes/plots"
+
+    # Signals
     sig_figure_loaded = Signal()
     """This signal is emitted when a figure is loaded succesfully"""
 
@@ -109,6 +128,13 @@ class PlotsWidget(ShellConnectMainWidget):
             toggled=True,
             initial=self.get_conf('show_plot_outline'),
             option='show_plot_outline'
+        )
+        self.set_max_plots_action = self.create_action(
+            PlotsWidgetActions.MaxPlots,
+            text=_('Set maximum number of plots'),
+            icon=self.create_icon("transparent"),
+            tip=_('Set maximum number of plots'),
+            triggered=functools.partial(self.set_max_plots, None),
         )
         self.fit_action = self.create_action(
             name=PlotsWidgetActions.ToggleAutoFitPlotting,
@@ -195,8 +221,12 @@ class PlotsWidget(ShellConnectMainWidget):
 
         # Options menu
         options_menu = self.get_options_menu()
-        self.add_item_to_menu(self.mute_action, menu=options_menu)
-        self.add_item_to_menu(self.outline_action, menu=options_menu)
+        for action in [
+            self.mute_action,
+            self.outline_action,
+            self.set_max_plots_action,
+        ]:
+            self.add_item_to_menu(action, menu=options_menu)
 
         # Main toolbar
         main_toolbar = self.get_main_toolbar()
@@ -241,7 +271,7 @@ class PlotsWidget(ShellConnectMainWidget):
         widget = self.current_widget()
         figviewer = None
 
-        if widget and not self.is_current_widget_empty():
+        if widget and not self.is_current_widget_error_message():
             figviewer = widget.figviewer
             value = figviewer.figcanvas.fig is not None
 
@@ -254,28 +284,15 @@ class PlotsWidget(ShellConnectMainWidget):
                 if action and action not in [
                     self.mute_action,
                     self.outline_action,
+                    self.set_max_plots_action,
                     self.undock_action,
                     self.close_action,
                     self.dock_action,
                     self.toggle_view_action,
                     self.lock_unlock_action,
+                    self.help_action,
                 ]:
                     action.setEnabled(value)
-
-                    # IMPORTANT: Since we are defining the main actions in here
-                    # and the context is WidgetWithChildrenShortcut we need to
-                    # assign the same actions to the children widgets in order
-                    # for shortcuts to work
-                    if figviewer:
-                        figviewer_actions = figviewer.actions()
-                        thumbnails_sb = widget.thumbnails_sb
-                        thumbnails_sb_actions = thumbnails_sb.actions()
-
-                        if action not in figviewer_actions:
-                            figviewer.addAction(action)
-
-                        if action not in thumbnails_sb_actions:
-                            thumbnails_sb.addAction(action)
             except (RuntimeError, AttributeError):
                 pass
 
@@ -291,15 +308,22 @@ class PlotsWidget(ShellConnectMainWidget):
                 widget.setup({option: value})
                 self.update_actions()
 
+    @on_conf_change(option='max_plots')
+    def on_max_results_update(self, value):
+        widget = self.current_widget()
+        if widget and not self.is_current_widget_error_message():
+            widget.thumbnails_sb.set_max_plots(value)
+
     # ---- Public API
     # ------------------------------------------------------------------------
     def create_new_widget(self, shellwidget):
-        fig_browser = FigureBrowser(parent=self,
-                                    background_color=MAIN_BG_COLOR)
+        fig_browser = FigureBrowser(
+            parent=self, background_color=MAIN_BG_COLOR
+        )
         fig_browser.set_shellwidget(shellwidget)
+
         fig_browser.sig_redirect_stdio_requested.connect(
             self.sig_redirect_stdio_requested)
-
         fig_browser.sig_figure_menu_requested.connect(
             self.show_figure_menu)
         fig_browser.sig_thumbnail_menu_requested.connect(
@@ -308,6 +332,16 @@ class PlotsWidget(ShellConnectMainWidget):
         fig_browser.sig_save_dir_changed.connect(
             lambda val: self.set_conf('save_dir', val))
         fig_browser.sig_zoom_changed.connect(self.zoom_disp.setValue)
+        fig_browser.sig_show_empty_message_requested.connect(
+            self.switch_empty_message
+        )
+        fig_browser.thumbnails_sb.sig_free_memory_requested.connect(
+            self.sig_free_memory_requested
+        )
+        fig_browser.sig_show_info_message_requested.connect(
+            self.set_info_message
+        )
+
         return fig_browser
 
     def close_widget(self, fig_browser):
@@ -404,7 +438,7 @@ class PlotsWidget(ShellConnectMainWidget):
         Add a plot to the figure browser with the given shellwidget, if any.
         """
         fig_browser = self.get_widget_for_shellwidget(shellwidget)
-        if fig_browser and not isinstance(fig_browser, PaneEmptyWidget):
+        if fig_browser and not self.is_current_widget_error_message():
             fig_browser.add_figure(fig, fmt)
 
     def remove_plot(self):
@@ -474,3 +508,42 @@ class PlotsWidget(ShellConnectMainWidget):
             else:
                 figviewer.auto_fit_plotting = False
                 figviewer.zoom_in(to_full_size=True)
+
+    def set_max_plots(self, value=None):
+        """
+        Set maximum amount of plots to see.
+
+        Parameters
+        ----------
+        value: int, optional
+            Number of plots. If None an input dialog will be used.
+            Default is None.
+        """
+        if value is None:
+            # Create dialog
+            dialog = QInputDialog(self)
+
+            # Set dialog properties
+            dialog.setModal(False)
+            dialog.setWindowFlags(
+                dialog.windowFlags() & ~Qt.WindowContextHelpButtonHint
+            )
+            dialog.setWindowTitle(_('Max plots'))
+            dialog.setLabelText(_('Set maximum number of plots: '))
+            dialog.setInputMode(QInputDialog.IntInput)
+            dialog.setIntStep(1)
+            dialog.setIntRange(10, 10000)
+            dialog.setIntValue(self.get_conf('max_plots'))
+
+            # Connect slot
+            dialog.intValueSelected.connect(
+                lambda value: self.set_conf('max_plots', value)
+            )
+
+            # Show
+            dialog.show()
+
+            # Set min width. It can only be done at this point
+            dialog.setMinimumWidth(250)
+        else:
+            self.set_conf('max_plots', value)

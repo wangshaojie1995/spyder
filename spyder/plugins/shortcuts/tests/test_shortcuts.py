@@ -122,9 +122,9 @@ def test_shortcut_filtering_context(shortcut_table):
     # Filter by "console"
     shortcut_table.finder = FilterTextMock('console')
     shortcut_table.set_regex()
-    # Verify the number of entries after the regex are 12
+    # Verify the number of entries after the regex are 14
     # If a new shortcut is added to console, this needs to be changed
-    assert shortcut_table.model().rowCount() == 12
+    assert shortcut_table.model().rowCount() == 14
 
     # Filter by "pylint"
     shortcut_table.finder = FilterTextMock('pylint')
@@ -152,8 +152,8 @@ def test_press_new_sequence(create_shortcut_editor, qtbot):
     """
     shortcut_editor = create_shortcut_editor('editor', 'delete line')
     modifiers = Qt.ControlModifier | Qt.ShiftModifier | Qt.AltModifier
-    qtbot.keyClick(shortcut_editor, Qt.Key_D, modifier=modifiers)
-    assert shortcut_editor.new_sequence == 'Ctrl+Alt+Shift+D'
+    qtbot.keyClick(shortcut_editor, Qt.Key_W, modifier=modifiers)
+    assert shortcut_editor.new_sequence == 'Ctrl+Alt+Shift+W'
     assert shortcut_editor.warning == NO_WARNING
     assert shortcut_editor.button_ok.isEnabled()
 

@@ -17,33 +17,57 @@ Editor widget based on QtGui.QPlainTextEdit
 # pylint: disable=R0201
 
 # Standard library imports
-from unicodedata import category
+from __future__ import annotations
+from collections.abc import Callable
+import functools
 import logging
 import os
 import os.path as osp
 import re
 import sys
+from typing import TypedDict
 import textwrap
+from unicodedata import category
 
 # Third party imports
 from IPython.core.inputtransformer2 import TransformerManager
+import nbformat as nbformat
+from nbconvert import PythonExporter as nbexporter
 from packaging.version import parse
 from qtpy import QT_VERSION
-from qtpy.compat import to_qvariant
 from qtpy.QtCore import (
     QEvent, QRegularExpression, Qt, QTimer, QUrl, Signal, Slot)
-from qtpy.QtGui import (QColor, QCursor, QFont, QPaintEvent, QPainter,
-                        QMouseEvent, QTextCursor, QDesktopServices, QKeyEvent,
-                        QTextDocument, QTextFormat, QTextOption,
-                        QTextCharFormat, QTextLayout)
-from qtpy.QtWidgets import QApplication, QMessageBox, QSplitter, QScrollBar
+from qtpy.QtGui import (
+    QColor,
+    QCursor,
+    QDesktopServices,
+    QFont,
+    QKeyEvent,
+    QKeySequence,
+    QMouseEvent,
+    QPaintEvent,
+    QPainter,
+    QTextCharFormat,
+    QTextCursor,
+    QTextLayout,
+    QTextDocument,
+    QTextOption,
+)
+from qtpy.QtWidgets import (
+    QApplication,
+    QMessageBox,
+    QSplitter,
+    QScrollBar,
+    QWidget,
+)
 from spyder_kernels.utils.dochelpers import getobj
 
 # Local imports
-from spyder.api.plugins import Plugins
-from spyder.config.base import _, running_under_pytest
+from spyder.api.translations import _
+from spyder.config.base import running_under_pytest
 from spyder.plugins.editor.api.decoration import TextDecoration
-from spyder.plugins.editor.api.panel import Panel
+from spyder.plugins.editor.api.editorextension import EditorExtension
+from spyder.plugins.editor.api.panel import Panel, PanelPosition
 from spyder.plugins.editor.extensions import (CloseBracketsExtension,
                                               CloseQuotesExtension,
                                               DocstringWriterExtension,
@@ -56,16 +80,21 @@ from spyder.plugins.editor.panels import (
 from spyder.plugins.editor.utils.editor import (TextHelper, BlockUserData,
                                                 get_file_language)
 from spyder.plugins.editor.utils.kill_ring import QtKillRing
-from spyder.plugins.editor.utils.languages import ALL_LANGUAGES, CELL_LANGUAGES
+from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.editor.widgets.gotoline import GoToLineDialog
 from spyder.plugins.editor.widgets.base import TextEditBaseWidget
+from spyder.plugins.editor.widgets.codeeditor.inline_completions_mixin import (
+    InlineCompletionsMixin,
+)
 from spyder.plugins.editor.widgets.codeeditor.lsp_mixin import LSPMixin
 from spyder.plugins.editor.widgets.codeeditor.multicursor_mixin import (
     MultiCursorMixin
 )
+from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
+    EditsStackMixin,
+)
 from spyder.plugins.outlineexplorer.api import (OutlineExplorerData as OED,
                                                 is_cell_header)
-from spyder.py3compat import to_text_string, is_string
 from spyder.utils import encoding, sourcecode
 from spyder.utils.clipboard_helper import CLIPBOARD_HELPER
 from spyder.utils.icon_manager import ima
@@ -77,23 +106,10 @@ from spyder.utils.qstringhelpers import qstring_length
 from spyder.widgets.mixins import HINT_MAX_WIDTH
 
 
-try:
-    import nbformat as nbformat
-    from nbconvert import PythonExporter as nbexporter
-except Exception:
-    nbformat = None  # analysis:ignore
-
 logger = logging.getLogger(__name__)
 
 
 class CodeEditorActions:
-    Undo = 'undo'
-    Redo = 'redo'
-    Cut = 'cut'
-    Copy = 'copy'
-    Paste = 'paste'
-    SelectAll = 'select all'
-    ToggleComment = 'toggle comment'
     ClearAllOutput = 'clear_all_output_action'
     ConvertToPython = 'convert_to_python_action'
     GoToDefinition = 'go to definition'
@@ -102,7 +118,6 @@ class CodeEditorActions:
     ZoomOut = 'zoom out'
     ZoomReset = 'zoom reset'
     Docstring = 'docstring'
-    Autoformat = 'autoformatting'
 
 
 class CodeEditorMenus:
@@ -115,40 +130,58 @@ class CodeEditorContextMenuSections:
     InspectSection = "inspect_section"
     UndoRedoSection = "undo_redo_section"
     EditSection = "edit_section"
-    NbformatSections = "nbformat_section"
+    NbformatSection = "nbformat_section"
     ZoomSection = "zoom_section"
     RefactorCodeSection = "refactor_code_section"
     CopySection = "copy_section"
-    OthersSection = "others_section"
 
 
-class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
+class DocstringContext(TypedDict):
+
+    at_cursor_position: bool
+    """
+    Whether a docstring should be generated at the current cursor position.
+    """
+
+
+class CodeEditor(
+    LSPMixin,
+    MultiCursorMixin,
+    InlineCompletionsMixin,
+    EditsStackMixin,
+    TextEditBaseWidget
+):
     """Source Code Editor Widget based exclusively on Qt"""
 
     CONF_SECTION = 'editor'
 
     LANGUAGES = {
-        'Python': (sh.PythonSH, '#'),
-        'IPython': (sh.IPythonSH, '#'),
-        'Cython': (sh.CythonSH, '#'),
-        'Fortran77': (sh.Fortran77SH, 'c'),
-        'Fortran': (sh.FortranSH, '!'),
-        'Idl': (sh.IdlSH, ';'),
-        'Diff': (sh.DiffSH, ''),
-        'GetText': (sh.GetTextSH, '#'),
-        'Nsis': (sh.NsisSH, '#'),
-        'Html': (sh.HtmlSH, ''),
-        'Yaml': (sh.YamlSH, '#'),
-        'Cpp': (sh.CppSH, '//'),
-        'OpenCL': (sh.OpenCLSH, '//'),
-        'Enaml': (sh.EnamlSH, '#'),
-        'Markdown': (sh.MarkdownSH, '#'),
-        # Every other language
-        'None': (sh.TextSH, ''),
+        Language.PYTHON.name: (sh.PythonSH, '#'),
+        Language.IPYTHON.name: (sh.IPythonSH, '#'),
+        Language.CYTHON.name: (sh.CythonSH, '#'),
+        Language.FORTRAN77.name: (sh.Fortran77SH, 'c'),
+        Language.FORTRAN.name: (sh.FortranSH, '!'),
+        Language.IDL.name: (sh.IdlSH, ';'),
+        Language.DIFF.name: (sh.DiffSH, ''),
+        Language.GETTEXT.name: (sh.GetTextSH, '#'),
+        Language.NSIS.name: (sh.NsisSH, '#'),
+        Language.HTML.name: (sh.HtmlSH, ''),
+        Language.YAML.name: (sh.YamlSH, '#'),
+        Language.CPP.name: (sh.CppSH, '//'),
+        Language.OPENCL.name: (sh.OpenCLSH, '//'),
+        Language.ENAML.name: (sh.EnamlSH, '#'),
+        Language.MARKDOWN.name: (sh.MarkdownSH, '#'),
     }
 
+    # Languages whose highlighter recognizes code cells.
+    CELL_LANGUAGES = (Language.PYTHON, Language.IPYTHON)
+
     TAB_ALWAYS_INDENTS = (
-        'py', 'pyw', 'python', 'ipy', 'c', 'cpp', 'cl', 'h', 'pyt', 'pyi'
+        Language.PYTHON,
+        Language.IPYTHON,
+        Language.CYTHON,
+        Language.CPP,
+        Language.OPENCL,
     )
 
     # Timeout to update decorations (through a QTimer) when a position
@@ -166,10 +199,19 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
     sig_filename_changed = Signal(str)
     sig_bookmarks_changed = Signal()
     go_to_definition = Signal(str, int, int)
-    sig_show_object_info = Signal(bool)
     sig_cursor_position_changed = Signal(int, int)
     sig_new_file = Signal(str)
-    sig_refresh_formatting = Signal(bool)
+    sig_refresh_formatting = Signal()
+
+    sig_show_object_info = Signal(bool)
+    """
+    Request showing an object's docstring in the Help plugin.
+
+    Parameters
+    ----------
+    clicked: bool
+        Whether the request is done when clicking the object's hover hint.
+    """
 
     #: Signal emitted when the editor loses focus
     sig_focus_changed = Signal()
@@ -180,13 +222,13 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
     #: Signal emitted when a key is released
     sig_key_released = Signal(QKeyEvent)
 
-    #: Signal emitted when the alt key is pressed and the left button of the
-    #  mouse is clicked
-    sig_alt_left_mouse_pressed = Signal(QMouseEvent)
+    #: Signal emitted when the jump position modifiers are pressed and the left
+    #  button of the mouse is clicked
+    sig_scrollflag_shortcut_click = Signal(QMouseEvent)
 
-    #: Signal emitted when the alt key is pressed and the cursor moves over
-    #  the editor
-    sig_alt_mouse_moved = Signal(QMouseEvent)
+    #: Signal emitted when the jump position modifiers are pressed and the
+    #  cursor moves over the editor
+    sig_scrollflag_shortcut_move = Signal(QMouseEvent)
 
     #: Signal emitted when the cursor leaves the editor
     sig_leave_out = Signal()
@@ -248,8 +290,34 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
     # Used to signal that a text deletion was triggered
     sig_delete_requested = Signal()
 
-    def __init__(self, parent=None):
-        super().__init__(parent, class_parent=parent)
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        extensions: list[type[EditorExtension]] | None = None,
+        panels: list[tuple[type[Panel], PanelPosition]] | None = None,
+        shortcuts: (
+            list[tuple[str, Callable[[CodeEditor], None], str]] | None
+        ) = None,
+    ):
+        TextEditBaseWidget.__init__(self, parent, class_parent=parent)
+        EditsStackMixin.__init__(self)  # load after text edit (requires document)
+        InlineCompletionsMixin.__init__(self)
+        LSPMixin.__init__(self)
+
+        # Editor extensions
+        self.external_extensions = extensions
+        if self.external_extensions is None:
+            self.external_extensions = []
+
+        # Panels
+        self.external_panels = panels
+        if self.external_panels is None:
+            self.external_panels = []
+
+        # Shortcuts
+        self.external_shortcuts = shortcuts
+        if self.external_shortcuts is None:
+            self.external_shortcuts = []
 
         self.setFocusPolicy(Qt.StrongFocus)
 
@@ -260,8 +328,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         self.init_multi_cursor()
 
         self.text_helper = TextHelper(self)
-
         self._panels = PanelsManager(self)
+        self.editor_extensions = EditorExtensionsManager(self)
 
         # Mouse moving timer / Hover hints handling
         # See: mouseMoveEvent
@@ -276,6 +344,16 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         self._timer_mouse_moving.setInterval(350)
         self._timer_mouse_moving.setSingleShot(True)
         self._timer_mouse_moving.timeout.connect(self._handle_hover)
+
+        # Timer to show the docstring popup after typing triple quotes.
+        # See delayed_popup_docstring
+        self._popup_docstring_text = ""
+        self._popup_docstring_position = 0
+        self._timer_popup_docstring = QTimer(self)
+        self._timer_popup_docstring.setInterval(300)
+        self._timer_popup_docstring.setSingleShot(True)
+        self._timer_popup_docstring.timeout.connect(
+            self._popup_docstring_saved)
 
         # Typing keys / handling for on the fly completions
         self._last_key_pressed_text = ''
@@ -294,44 +372,16 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         self._last_hover_pattern_key = None
         self._last_hover_pattern_text = None
 
-        # 79-col edge line
-        self.edge_line = self.panels.register(
-            EdgeLine(),
-            Panel.Position.FLOATING
-        )
-
-        # indent guides
-        self.indent_guides = self.panels.register(
-            IndentationGuide(),
-            Panel.Position.FLOATING
-        )
-
         # Blanks enabled
         self.blanks_enabled = False
 
         # Underline errors and warnings
-        self.underline_errors_enabled = False
+        self.underline_errors_enabled = True
 
         # Scrolling past the end of the document
         self.scrollpastend_enabled = False
 
         self.background = QColor('white')
-
-        # Folding
-        self.folding_panel = self.panels.register(FoldingPanel())
-
-        # Line number area management
-        self.linenumberarea = self.panels.register(LineNumberArea())
-
-        # Set order for the left panels
-        self.linenumberarea.order_in_zone = 2
-        self.folding_panel.order_in_zone = 0  # Debugger panel is 1
-
-        # Class and Method/Function Dropdowns
-        self.classfuncdropdown = self.panels.register(
-            ClassFunctionDropdown(),
-            Panel.Position.TOP,
-        )
 
         # Colors to be defined in _apply_highlighter_color_scheme()
         # Currentcell color and current line color are defined in base.py
@@ -357,11 +407,11 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
         self.highlighter_class = sh.TextSH
         self.highlighter = None
-        ccs = 'Spyder'
-        if ccs not in sh.COLOR_SCHEME_NAMES:
-            ccs = sh.COLOR_SCHEME_NAMES[0]
-        self.color_scheme = ccs
-
+        self.color_scheme = self.get_conf(
+            "selected",
+            default="spyder_themes.spyder/dark",
+            section="appearance",
+        )
         self.highlight_current_line_enabled = False
 
         # Vertical scrollbar
@@ -378,18 +428,14 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         self.occurrence_color = QColor(SpyderPalette.GROUP_2).lighter(160)
         self.found_results_color = QColor(SpyderPalette.COLOR_OCCURRENCE_4)
 
-        # Scrollbar flag area
-        self.scrollflagarea = self.panels.register(
-            ScrollFlagArea(),
-            Panel.Position.RIGHT
-        )
+        # Register panels
+        self.register_panels()
 
-        self.panels.refresh()
-
+        # Document id
         self.document_id = id(self)
 
         # Indicate occurrences of the selected word
-        self.cursorPositionChanged.connect(self.__cursor_position_changed)
+        self.cursorPositionChanged.connect(self._cursor_position_changed)
         self.__find_first_pos = None
         self.__find_args = {}
 
@@ -409,7 +455,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         self.timer_syntax_highlight = QTimer(self)
         self.timer_syntax_highlight.setSingleShot(True)
         self.timer_syntax_highlight.timeout.connect(
-            self.run_pygments_highlighter)
+            self.run_pygments_highlighter
+        )
 
         # Mark occurrences timer
         self.occurrence_highlighting = None
@@ -435,19 +482,13 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             lambda value: self.hide_calltip()
         )
 
-        # QTextEdit + LSPMixin
-        self.textChanged.connect(self._schedule_document_did_change)
-
         # Mark found results
         self.textChanged.connect(self.__text_has_changed)
         self.found_results = []
 
         # Docstring
         self.writer_docstring = DocstringWriterExtension(self)
-
-        # Context menu
-        self.gotodef_action = None
-        self.setup_context_menu()
+        self.menu_docstring= None
 
         # Tab key behavior
         self.tab_indents = None
@@ -475,6 +516,10 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         self._mouse_left_button_pressed = False
         self.ctrl_click_color = QColor(Qt.blue)
 
+        # Init mouse_shortcuts to default values
+        self.mouse_shortcuts = None
+        self.set_mouse_shortcuts(None)
+
         self._bookmarks_blocks = {}
         self.bookmarks = []
 
@@ -495,11 +540,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         # Hover hints
         self.hover_hints_enabled = None
 
-        # Editor Extensions
-        self.editor_extensions = EditorExtensionsManager(self)
-        self.editor_extensions.add(CloseQuotesExtension())
-        self.editor_extensions.add(SnippetsExtension())
-        self.editor_extensions.add(CloseBracketsExtension())
+        # Register editor extensions
+        self.register_extensions()
 
         # Some events should not be triggered during undo/redo
         # such as line stripping
@@ -670,19 +712,35 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                 self.enter_array_table)),
             ('add cursor up', self.add_cursor_up),
             ('add cursor down', self.add_cursor_down),
-            ('clear extra cursors', self.clear_extra_cursors)
+            (
+                'fold or unfold current region',
+                self.collapse_expand_current_region,
+            ),
+            ('fold all regions', self.collapse_all),
+            ('unfold all regions', self.expand_all)
         )
 
         for name, callback in shortcuts:
             self.register_shortcut_for_widget(name=name, triggered=callback)
 
+        for name, callback, plugin_name in self.external_shortcuts:
+            self.register_shortcut_for_widget(
+                name=name,
+                triggered=functools.partial(callback, self),
+                plugin_name=plugin_name,
+            )
+
     def closeEvent(self, event):
-        if isinstance(self.highlighter, sh.PygmentsSH):
+        if hasattr(self, "highlighter") and isinstance(
+            self.highlighter, sh.PygmentsSH
+        ):
             self.highlighter.stop()
-        self.update_folding_thread.quit()
-        self.update_folding_thread.wait()
-        self.update_diagnostics_thread.quit()
-        self.update_diagnostics_thread.wait()
+        if hasattr(self, "update_folding_thread"):
+            self.update_folding_thread.quit()
+            self.update_folding_thread.wait()
+        if hasattr(self, "update_diagnostics_thread"):
+            self.update_diagnostics_thread.quit()
+            self.update_diagnostics_thread.wait()
         TextEditBaseWidget.closeEvent(self, event)
 
     def get_document_id(self):
@@ -708,6 +766,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
     def toggle_line_numbers(self, linenumbers=True, markers=False):
         """Enable/disable line numbers."""
         self.linenumberarea.setup_margins(linenumbers, markers)
+        self.scrollflagarea.set_todo_enabled(markers)
 
     @property
     def panels(self):
@@ -717,6 +776,44 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         used to manage the collection of installed panels
         """
         return self._panels
+
+    def register_panels(self):
+        self.edge_line = self.panels.register(
+            EdgeLine(),
+            PanelPosition.FLOATING
+        )
+        self.indent_guides = self.panels.register(
+            IndentationGuide(),
+            PanelPosition.FLOATING
+        )
+        self.classfuncdropdown = self.panels.register(
+            ClassFunctionDropdown(),
+            PanelPosition.TOP,
+        )
+        self.scrollflagarea = self.panels.register(
+            ScrollFlagArea(),
+            PanelPosition.RIGHT
+        )
+        self.folding_panel = self.panels.register(FoldingPanel())
+        self.linenumberarea = self.panels.register(LineNumberArea())
+
+        # Set order for the left panels
+        self.linenumberarea.order_in_zone = 2
+        self.folding_panel.order_in_zone = 0  # Debugger panel is 1
+
+        # Register third-party panels
+        for PanelClass, position in self.external_panels:
+            self.panels.register(PanelClass(), position)
+
+        self.panels.refresh()
+
+    def register_extensions(self):
+        for ExtensionClass in self.external_extensions + [
+            CloseBracketsExtension,
+            CloseQuotesExtension,
+            SnippetsExtension,
+        ]:
+            self.editor_extensions.add(ExtensionClass())
 
     def setup_editor(self,
                      linenumbers=True,
@@ -741,7 +838,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                      edge_line=True,
                      edge_line_columns=(79,),
                      show_blanks=False,
-                     underline_errors=False,
+                     underline_errors=True,
                      close_parentheses=True,
                      close_quotes=False,
                      add_colons=True,
@@ -759,7 +856,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                      remove_trailing_newlines=False,
                      add_newline=False,
                      format_on_save=False,
-                     multi_cursor_enabled=True):
+                     multi_cursor_enabled=True,
+                     mouse_shortcuts=None):
         """
         Set-up configuration for the CodeEditor instance.
 
@@ -841,6 +939,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             Default False.
         multi_cursor_enabled: Enable/Disable multi-cursor functionality.
             Default True
+        mouse_shortcuts: Configure modifiers used for mouse click actions
+            Default None
         """
 
         self.set_close_parentheses_enabled(close_parentheses)
@@ -932,9 +1032,11 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             # This is required for the line number area
             self.setFont(font)
 
-            # Needed to show indent guides for splited editor panels
-            # See spyder-ide/spyder#10900
-            self.patch = cloned_from.patch
+            # Needed to show code folding in cloned editors.
+            # Fixes spyder-ide/spyder#23622
+            cloned_from.sig_update_code_folding.connect(
+                self.apply_code_folding
+            )
 
             # Clone text and other properties
             self.set_as_clone(cloned_from)
@@ -959,6 +1061,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         self.set_strip_mode(strip_mode)
 
         self.toggle_multi_cursor(multi_cursor_enabled)
+
+        self.set_mouse_shortcuts(mouse_shortcuts)
 
     # ---- Set different attributes
     # -------------------------------------------------------------------------
@@ -1078,41 +1182,55 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
     def set_language(self, language, filename=None):
         extra_supported_languages = {'stil': 'STIL'}
-        self.tab_indents = language in self.TAB_ALWAYS_INDENTS
         self.comment_string = ''
         self.language = 'Text'
         self.supported_language = False
+        self.tab_indents = False
         sh_class = sh.TextSH
-        language = 'None' if language is None else language
+        spyder_language = None
+
         if language is not None:
-            for (key, value) in ALL_LANGUAGES.items():
-                if language.lower() in value:
+            spyder_language = (
+                Language.find(name=language)
+                or Language.find(extension=language)
+            )
+            if spyder_language is not None:
+                self.language = (
+                    'Python'
+                    if spyder_language is Language.IPYTHON
+                    else spyder_language.name
+                )
+
+                if spyder_language.name in self.LANGUAGES:
                     self.supported_language = True
-                    sh_class, comment_string = self.LANGUAGES[key]
-                    if key == 'IPython':
-                        self.language = 'Python'
-                    else:
-                        self.language = key
-                    self.comment_string = comment_string
-                    if key in CELL_LANGUAGES:
+                    sh_class, self.comment_string = self.LANGUAGES[
+                        spyder_language.name
+                    ]
+
+                    if spyder_language in self.CELL_LANGUAGES:
                         self.supported_cell_language = True
                         self.has_cell_separators = True
-                    break
+
+            self.tab_indents = spyder_language in self.TAB_ALWAYS_INDENTS
 
         if filename is not None and not self.supported_language:
             sh_class = sh.guess_pygments_highlighter(filename)
             self.support_language = sh_class is not sh.TextSH
-            if self.support_language:
-                # Pygments report S for the lexer name of R files
-                if sh_class._lexer.name == 'S':
-                    self.language = 'R'
+
+            # Language services look languages up by the registry name, so
+            # it must win over Pygments lexer names ("TSX", "JSX", ...).
+            if spyder_language is None:
+                if self.support_language:
+                    # Pygments report S for the lexer name of R files
+                    if sh_class._lexer.name == 'S':
+                        self.language = 'R'
+                    else:
+                        self.language = sh_class._lexer.name
                 else:
-                    self.language = sh_class._lexer.name
-            else:
-                _, ext = osp.splitext(filename)
-                ext = ext.lower()
-                if ext in extra_supported_languages:
-                    self.language = extra_supported_languages[ext]
+                    _, ext = osp.splitext(filename)
+                    ext = ext.lower()
+                    if ext in extra_supported_languages:
+                        self.language = extra_supported_languages[ext]
 
         self._set_highlighter(sh_class)
         self.completion_widget.set_language(self.language)
@@ -1133,6 +1251,39 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         self.highlighter.sig_font_changed.connect(self.sync_font)
         self._rehighlight_timer.timeout.connect(
             self.highlighter.rehighlight)
+
+    def set_mouse_shortcuts(self, shortcuts):
+        """Apply mouse_shortcuts from CONF"""
+        ctrl = Qt.KeyboardModifier.ControlModifier
+        alt = Qt.KeyboardModifier.AltModifier
+        shift = Qt.KeyboardModifier.ShiftModifier
+        meta = Qt.KeyboardModifier.MetaModifier
+
+        # Default values
+        self.mouse_shortcuts = {
+            'jump_to_position': alt,
+            'goto_definition': ctrl,
+            'add_remove_cursor': ctrl | alt,
+            'column_cursor': ctrl | alt | shift
+        }
+
+        if shortcuts:
+            for key, value in shortcuts.items():
+                if not value:
+                    self.mouse_shortcuts[key] = None
+                    continue
+
+                modifiers = Qt.KeyboardModifier.NoModifier
+                if "ctrl" in value.lower():
+                    modifiers |= ctrl
+                if "alt" in value.lower():
+                    modifiers |= alt
+                if "shift" in value.lower():
+                    modifiers |= shift
+                if "meta" in value.lower():
+                    modifiers |= meta
+
+                self.mouse_shortcuts[key] = modifiers
 
     def sync_font(self):
         """Highlighter changed font, update."""
@@ -1224,10 +1375,12 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         """Rehighlight the whole document."""
         if self.highlighter is not None:
             self.highlighter.rehighlight()
+
         if self.highlight_current_cell_enabled:
             self.highlight_current_cell()
         else:
             self.unhighlight_current_cell()
+
         if self.highlight_current_line_enabled:
             self.highlight_current_line()
         else:
@@ -1240,7 +1393,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         cursor.movePosition(QTextCursor.Start)
         while True:
             cursor.movePosition(QTextCursor.EndOfBlock)
-            text = to_text_string(cursor.block().text())
+            text = str(cursor.block().text())
             length = len(text)-len(text.rstrip())
             if length > 0:
                 cursor.movePosition(QTextCursor.Left, QTextCursor.KeepAnchor,
@@ -1300,8 +1453,14 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
     def fix_indentation(self):
         """Replace tabs by spaces."""
-        text_before = to_text_string(self.toPlainText())
-        text_after = sourcecode.fix_indentation(text_before, self.indent_chars)
+        text_before = str(self.toPlainText())
+
+        if self.indent_chars == '\t':
+            indent_chars = ' ' * self.tab_stop_width_spaces
+        else:
+            indent_chars = self.indent_chars
+
+        text_after = sourcecode.fix_indentation(text_before, indent_chars)
         if text_before != text_after:
             # We do the following rather than using self.setPlainText
             # to benefit from QTextEdit's undo/redo feature.
@@ -1312,7 +1471,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
     def get_current_object(self):
         """Return current object (string) """
-        source_code = to_text_string(self.toPlainText())
+        source_code = str(self.toPlainText())
         offset = self.get_position('cursor')
         return sourcecode.get_primary_at(source_code, offset)
 
@@ -1436,8 +1595,13 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         if cursor.position() != self.__find_first_pos:
             return cursor
 
-    def __cursor_position_changed(self):
+    def _cursor_position_changed(self):
         """Cursor position has changed"""
+        # Reject inline completions if there's any cursor change.
+        # Note: This emulates the VSCode behavior.
+        if self._inline_blocks:
+            self.reject_inline_completions()
+
         line, column = self.get_cursor_line_column()
         self.sig_cursor_position_changed.emit(line, column)
 
@@ -1475,10 +1639,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         if background_color is not None:
             selection.format.setBackground(background_color)
         if underline_color is not None:
-            selection.format.setProperty(QTextFormat.TextUnderlineStyle,
-                                         to_qvariant(underline_style))
-            selection.format.setProperty(QTextFormat.TextUnderlineColor,
-                                         to_qvariant(underline_color))
+            selection.format.setUnderlineColor(underline_color)
+            selection.format.setUnderlineStyle(underline_style)
         if outline_color is not None:
             selection.set_outline(outline_color)
         return selection
@@ -1513,9 +1675,11 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                 self.get_selected_text().strip() != text):
             return
 
-        if (self.is_python_like() and
-                (sourcecode.is_keyword(to_text_string(text)) or
-                 to_text_string(text) == 'self')):
+        if (
+            self.is_python_like()
+            and (sourcecode.is_keyword(str(text))
+            or str(text) == 'self')
+        ):
             return
 
         # Highlighting all occurrences of word *text*
@@ -1561,13 +1725,13 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             'case': case,
         }
 
-        pattern = to_text_string(pattern)
+        pattern = str(pattern)
         if not pattern:
             return
         if not regexp:
-            pattern = re.escape(to_text_string(pattern))
+            pattern = re.escape(str(pattern))
         pattern = r"\b%s\b" % pattern if word else pattern
-        text = to_text_string(self.toPlainText())
+        text = str(self.toPlainText())
         re_flags = re.MULTILINE if case else re.IGNORECASE | re.MULTILINE
         try:
             regobj = re.compile(pattern, flags=re_flags)
@@ -1623,14 +1787,14 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
     def calculate_real_position(self, point):
         """Add offset to a point, to take into account the panels."""
-        point.setX(point.x() + self.panels.margin_size(Panel.Position.LEFT))
-        point.setY(point.y() + self.panels.margin_size(Panel.Position.TOP))
+        point.setX(point.x() + self.panels.margin_size(PanelPosition.LEFT))
+        point.setY(point.y() + self.panels.margin_size(PanelPosition.TOP))
         return point
 
     def calculate_real_position_from_global(self, point):
         """Add offset to a point, to take into account the panels."""
-        point.setX(point.x() - self.panels.margin_size(Panel.Position.LEFT))
-        point.setY(point.y() + self.panels.margin_size(Panel.Position.TOP))
+        point.setX(point.x() - self.panels.margin_size(PanelPosition.LEFT))
+        point.setY(point.y() + self.panels.margin_size(PanelPosition.TOP))
         return point
 
     def get_linenumber_from_mouse_event(self, event):
@@ -1661,18 +1825,30 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         # Select/drag downwards
         if move_n_blocks > 0:
             for n in range(abs(move_n_blocks) + 1):
-                cursor.movePosition(cursor.NextBlock, cursor.KeepAnchor)
+                cursor.movePosition(
+                    QTextCursor.MoveOperation.NextBlock,
+                    QTextCursor.MoveMode.KeepAnchor
+                )
         # Select/drag upwards or select single line
         else:
-            cursor.movePosition(cursor.NextBlock)
+            cursor.movePosition(QTextCursor.MoveOperation.NextBlock)
             for n in range(abs(move_n_blocks) + 1):
-                cursor.movePosition(cursor.PreviousBlock, cursor.KeepAnchor)
+                cursor.movePosition(
+                    QTextCursor.MoveOperation.PreviousBlock,
+                    QTextCursor.MoveMode.KeepAnchor
+                )
 
         # Account for last line case
         if linenumber_released == self.blockCount():
-            cursor.movePosition(cursor.EndOfBlock, cursor.KeepAnchor)
+            cursor.movePosition(
+                QTextCursor.MoveOperation.EndOfBlock,
+                QTextCursor.MoveMode.KeepAnchor
+            )
         else:
-            cursor.movePosition(cursor.StartOfBlock, cursor.KeepAnchor)
+            cursor.movePosition(
+                QTextCursor.MoveOperation.StartOfBlock,
+                QTextCursor.MoveMode.KeepAnchor
+            )
 
         self.setTextCursor(cursor)
 
@@ -1744,15 +1920,20 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         """Toggle blanks visibility"""
         self.blanks_enabled = state
         option = self.document().defaultTextOption()
-        option.setFlags(option.flags() | \
-                        QTextOption.AddSpaceForLineAndParagraphSeparators)
+        option.setFlags(
+            option.flags() | QTextOption.AddSpaceForLineAndParagraphSeparators
+        )
+
         if self.blanks_enabled:
             option.setFlags(option.flags() | QTextOption.ShowTabsAndSpaces)
         else:
             option.setFlags(option.flags() & ~QTextOption.ShowTabsAndSpaces)
+
         self.document().setDefaultTextOption(option)
+
         # Rehighlight to make the spaces less apparent.
-        self.rehighlight()
+        if self.blanks_enabled:
+            self.rehighlight()
 
     def set_scrollpastend_enabled(self, state):
         """
@@ -1770,7 +1951,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
     def showEvent(self, event):
         """Overrides showEvent to update the viewport margins."""
-        super(CodeEditor, self).showEvent(event)
+        super().showEvent(event)
         self.panels.refresh()
 
     # ---- Misc.
@@ -1897,7 +2078,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         clipboard content.
         """
         clipboard = QApplication.clipboard()
-        text = to_text_string(clipboard.text())
+        text = str(clipboard.text())
         if self.extra_cursors:
             self.multi_cursor_paste(text)
             return
@@ -2033,14 +2214,23 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         TextEditBaseWidget.copy(self)
         self._save_clipboard_indentation()
 
-    @Slot()
-    def undo(self):
-        """Reimplement undo to decrease text version number."""
-        if self.document().isUndoAvailable():
-            self.text_version -= 1
+    def undo(self, delete_inline_completions: bool = False):
+        """
+        Reimplementation of undo with additional functionality.
+
+        Parameters
+        ----------
+        delete_inline_completion: bool, optional
+            Whether this is called to delete an inline completion.
+        """
+        # Flush pending edits to undo immediately
+        self._commit_pending_edit()
+        if self.undo_stack.can_undo():
+            if not delete_inline_completions:
+                self.reject_inline_completions()
             self.skip_rstrip = True
             self.is_undoing = True
-            TextEditBaseWidget.undo(self)
+            super().undo()
             self.sig_undo.emit()
             self.sig_text_was_inserted.emit()
             self.is_undoing = False
@@ -2049,11 +2239,11 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
     @Slot()
     def redo(self):
         """Reimplement redo to increase text version number."""
-        if self.document().isRedoAvailable():
-            self.text_version += 1
+        self._commit_pending_edit()
+        if self.undo_stack.can_redo():
             self.skip_rstrip = True
             self.is_redoing = True
-            TextEditBaseWidget.redo(self)
+            super().redo()
             self.sig_redo.emit()
             self.sig_text_was_inserted.emit()
             self.is_redoing = False
@@ -2168,49 +2358,53 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                 msg = msg[0].upper() + msg[1:]
 
             # Get individual lines following paragraph format and handle
-            # symbols like '<' and '>' to not mess with br tags
+            # symbols like '<' and '>' to not mess with br tags.
+            # Note: Processing multiple paragraphs is necessary for language
+            # servers other than Python (see spyder-ide/spyder#9670).
             msg = msg.replace('<', '&lt;').replace('>', '&gt;')
             paragraphs = msg.splitlines()
             new_paragraphs = []
             long_paragraphs = 0
             lines_per_message = 6
             for paragraph in paragraphs:
-                new_paragraph = textwrap.wrap(
-                    paragraph,
-                    width=HINT_MAX_WIDTH
-                )
+                new_paragraph = textwrap.wrap(paragraph, width=HINT_MAX_WIDTH)
 
                 if lines_per_message > 2:
-                    if len(new_paragraph) > 1:
-                        new_paragraph = '<br>'.join(new_paragraph[:2]) + '...'
+                    if len(new_paragraph) > 4:
+                        new_paragraph = '<br>'.join(new_paragraph[:4]) + '...'
                         long_paragraphs += 1
-                        lines_per_message -= 2
+                        lines_per_message -= 4
                     else:
                         new_paragraph = '<br>'.join(new_paragraph)
                         lines_per_message -= 1
+
                     new_paragraphs.append(new_paragraph)
 
             if len(new_paragraphs) > 1:
                 # Define max lines taking into account that in the same
                 # tooltip you can find multiple warnings and messages
                 # and each one can have multiple lines
+                max_lines = 5
                 if long_paragraphs != 0:
-                    max_lines = 3
                     max_lines_msglist -= max_lines * 2
                 else:
-                    max_lines = 5
                     max_lines_msglist -= max_lines
                 msg = '<br>'.join(new_paragraphs[:max_lines]) + '<br>'
             else:
                 msg = '<br>'.join(new_paragraphs)
 
             if max_lines_msglist >= 0:
-                msglist.append(f'{msg} <i>({src} {code})</i>')
+                # Show message code in a new line so it's always visible.
+                # Fixes spyder-ide/spyder#22113
+                msglist.append(f'{msg}<br><i>Code: {src} - {code}</i>')
 
         if msglist:
             self.show_tooltip(
                 title=_("Code analysis"),
-                text='\n'.join(msglist),
+                # The double <br> is necessary to add a line break between
+                # multiple messages. That allows to parse them visually more
+                # easily.
+                text="<br><br>".join(msglist),
                 at_line=line_number,
                 with_html_format=True
             )
@@ -2296,7 +2490,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         If the cell doesn't exist, raises an exception
         """
         selected_block = None
-        if is_string(cell):
+        if isinstance(cell, (str, bytes)):
             for oedata in self.cell_list():
                 if oedata.def_name == cell:
                     selected_block = oedata.block
@@ -2323,7 +2517,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         If the cell doesn't exist, raise an exception.
         """
         selected_block = None
-        if is_string(cell):
+        if isinstance(cell, (str, bytes)):
             for oedata in self.cell_list():
                 if oedata.def_name == cell:
                     selected_block = oedata.block
@@ -2399,7 +2593,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
             while cursor.position() >= start_pos:
                 cursor.movePosition(QTextCursor.StartOfBlock)
-                line_text = to_text_string(cursor.block().text())
+                line_text = str(cursor.block().text())
                 if (self.get_character(cursor.position()) == ' '
                         and '#' in prefix and not line_text.isspace()
                         or (not line_text.startswith(' ')
@@ -2420,7 +2614,10 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             # Add prefix to current line
             cursor.beginEditBlock()
             cursor.movePosition(QTextCursor.StartOfBlock)
-            if self.get_character(cursor.position()) == ' ' and '#' in prefix:
+            if (
+                self.get_character(cursor.position()) in (' ', '\t')
+                and '#' in prefix
+            ):
                 cursor.movePosition(QTextCursor.NextWord)
             cursor.insertText(prefix)
             cursor.endEditBlock()
@@ -2449,7 +2646,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             number_spaces = -1
             while cursor.position() >= start_pos:
                 cursor.movePosition(QTextCursor.StartOfBlock)
-                line_text = to_text_string(cursor.block().text())
+                line_text = str(cursor.block().text())
                 start_with_space = line_text.startswith(' ')
                 left_number_spaces = self.__number_of_spaces(line_text)
                 if not start_with_space:
@@ -2473,7 +2670,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         cursor = self.textCursor()
         cursor.setPosition(cursor.position() - qstring_length(suffix),
                            QTextCursor.KeepAnchor)
-        if to_text_string(cursor.selectedText()) == suffix:
+        if str(cursor.selectedText()) == suffix:
             cursor.removeSelectedText()
 
     def remove_prefix(self, prefix):
@@ -2503,14 +2700,14 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                     break
                 else:
                     old_pos = new_pos
-                line_text = to_text_string(cursor.block().text())
+                line_text = str(cursor.block().text())
                 self.__remove_prefix(prefix, cursor, line_text)
                 cursor.movePosition(QTextCursor.PreviousBlock)
             cursor.endEditBlock()
         else:
             # Remove prefix from current line
             cursor.movePosition(QTextCursor.StartOfBlock)
-            line_text = to_text_string(cursor.block().text())
+            line_text = str(cursor.block().text())
             self.__remove_prefix(prefix, cursor, line_text)
 
     def __remove_prefix(self, prefix, cursor, line_text):
@@ -2544,7 +2741,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         if len(spaces) - 1 >= group:
             return len(spaces[group])
 
-    def __get_brackets(self, line_text, closing_brackets=[]):
+    def __get_brackets(self, line_text, closing_brackets=None):
         """
         Return unmatched opening brackets and left-over closing brackets.
 
@@ -2561,6 +2758,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             be matched with previously unmatched opening brackets in this line.
         3) Pos at which a # comment begins. -1 if it doesn't.'
         """
+        closing_brackets = [] if closing_brackets is None else closing_brackets
+
         # Remove inline comment and check brackets
         bracket_stack = []  # list containing this lines unmatched opening
         # same deal, for closing though. Ignore if bracket stack not empty,
@@ -2625,7 +2824,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         cursor = self.textCursor()
         block_nb = cursor.blockNumber()
         prev_block = self.document().findBlockByNumber(block_nb - 1)
-        prevline = to_text_string(prev_block.text())
+        prevline = str(prev_block.text())
 
         indentation = re.match(r"\s*", prevline).group()
         # Unident
@@ -2671,7 +2870,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         closing_brackets = []
         for prevline in range(block_nb - 1, -1, -1):
             cursor.movePosition(QTextCursor.PreviousBlock)
-            prevtext = to_text_string(cursor.block().text()).rstrip()
+            prevtext = str(cursor.block().text()).rstrip()
 
             bracket_stack, closing_brackets, comment_pos = self.__get_brackets(
                 prevtext, closing_brackets)
@@ -2817,7 +3016,6 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             return True
         return False
 
-    @Slot()
     def clear_all_output(self):
         """Removes all output in the ipynb format (Json only)"""
         try:
@@ -2838,10 +3036,9 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             QMessageBox.critical(self, _('Removal error'),
                            _("It was not possible to remove outputs from "
                              "this notebook. The error is:\n\n") + \
-                             to_text_string(e))
+                             str(e))
             return
 
-    @Slot()
     def convert_notebook(self):
         """Convert an IPython notebook to a Python script in editor"""
         try:
@@ -2851,7 +3048,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             QMessageBox.critical(self, _('Conversion error'),
                                  _("It was not possible to convert this "
                                  "notebook. The error is:\n\n") + \
-                                 to_text_string(e))
+                                 str(e))
             return
         self.sig_new_file.emit(script)
 
@@ -2884,8 +3081,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             self.indent()
         else:
             cursor = self.textCursor()
-            if (self.get_selected_text() ==
-                    to_text_string(cursor.block().text())):
+            if self.get_selected_text() == str(cursor.block().text()):
                 self.indent()
             else:
                 cursor1 = self.textCursor()
@@ -2947,7 +3143,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         is_comment_or_whitespace = True
         at_least_one_comment = False
         for _line_nb in range(first_line, last_line+1):
-            text = to_text_string(cursor.block().text()).lstrip()
+            text = str(cursor.block().text()).lstrip()
             is_comment = text.startswith(self.comment_string)
             is_whitespace = (text == '')
             is_comment_or_whitespace *= (is_comment or is_whitespace)
@@ -2966,7 +3162,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         """
         if block is None:
             return False
-        text = to_text_string(block.text()).lstrip()
+        text = str(block.text()).lstrip()
         return text.startswith(self.comment_string)
 
     def comment(self):
@@ -2994,12 +3190,12 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         """Change to uppercase current line or selection."""
         cursor = self.textCursor()
         prev_pos = cursor.position()
-        selected_text = to_text_string(cursor.selectedText())
+        selected_text = str(cursor.selectedText())
 
         if len(selected_text) == 0:
             prev_pos = cursor.position()
             cursor.select(QTextCursor.WordUnderCursor)
-            selected_text = to_text_string(cursor.selectedText())
+            selected_text = str(cursor.selectedText())
 
         s = selected_text.upper()
         cursor.insertText(s)
@@ -3009,12 +3205,12 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         """Change to lowercase current line or selection."""
         cursor = self.textCursor()
         prev_pos = cursor.position()
-        selected_text = to_text_string(cursor.selectedText())
+        selected_text = str(cursor.selectedText())
 
         if len(selected_text) == 0:
             prev_pos = cursor.position()
             cursor.select(QTextCursor.WordUnderCursor)
-            selected_text = to_text_string(cursor.selectedText())
+            selected_text = str(cursor.selectedText())
 
         s = selected_text.lower()
         cursor.insertText(s)
@@ -3064,7 +3260,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
     def __unblockcomment(self, compatibility=False):
         """Un-block comment current line or selection helper."""
         def __is_comment_bar(cursor):
-            return to_text_string(cursor.block().text()).startswith(
+            return str(cursor.block().text()).startswith(
                 self.__blockcomment_bar(compatibility=compatibility)
             )
         # Finding first comment bar
@@ -3080,7 +3276,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
         def __in_block_comment(cursor):
             cs = self.comment_string
-            return to_text_string(cursor.block().text()).startswith(cs)
+            return str(cursor.block().text()).startswith(cs)
         # Finding second comment bar
         cursor2 = QTextCursor(cursor1)
         cursor2.movePosition(QTextCursor.NextBlock)
@@ -3337,7 +3533,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         cursor = self.textCursor()
         cursor.movePosition(QTextCursor.NextCharacter,
                             QTextCursor.KeepAnchor)
-        next_char = to_text_string(cursor.selectedText())
+        next_char = str(cursor.selectedText())
         return next_char
 
     def in_comment(self, cursor=None, position=None):
@@ -3390,281 +3586,27 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         else:
             return False
 
+    # ---- Folding
+    # -------------------------------------------------------------------------
+    def collapse_all(self):
+        """Collapse all foldable regions."""
+        self.folding_panel.collapse_all()
+
+    def expand_all(self):
+        """Expand all foldable regions."""
+        self.folding_panel.expand_all()
+
+    def collapse_expand_current_region(self):
+        """Collapse or expand the foldable region around the cursor."""
+        self.folding_panel.toggle_fold_around_cursor()
+
     # ---- Qt Event handlers
     # -------------------------------------------------------------------------
-    def setup_context_menu(self):
-        """Setup context menu"""
-        # -- Actions
-        self.undo_action = self.create_action(
-            CodeEditorActions.Undo,
-            text=_('Undo'),
-            icon=self.create_icon('undo'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.undo,  # TODO multi-cursor position history
-        )
-        self.redo_action = self.create_action(
-            CodeEditorActions.Redo,
-            text=_("Redo"),
-            icon=self.create_icon('redo'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.redo  # TODO multi-cursor position history
-        )
-        self.cut_action = self.create_action(
-            CodeEditorActions.Cut,
-            text=_("Cut"),
-            icon=self.create_icon('editcut'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.cut
-        )
-        self.copy_action = self.create_action(
-            CodeEditorActions.Copy,
-            text=_("Copy"),
-            icon=self.create_icon('editcopy'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.copy
-        )
-        self.paste_action = self.create_action(
-            CodeEditorActions.Paste,
-            text=_("Paste"),
-            icon=self.create_icon('editpaste'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.paste
-        )
-        selectall_action = self.create_action(
-            CodeEditorActions.SelectAll,
-            text=_("Select All"),
-            icon=self.create_icon('selectall'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.clears_extra_cursors(self.selectAll)
-        )
-        toggle_comment_action = self.create_action(
-            CodeEditorActions.ToggleComment,
-            text=_('Comment')+'/'+_('Uncomment'),
-            icon=self.create_icon('comment'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.toggle_comment
-        )
-        self.clear_all_output_action = self.create_action(
-            CodeEditorActions.ClearAllOutput,
-            text=_('Clear all ouput'),
-            icon=self.create_icon('ipython_console'),
-            register_action=False,
-            triggered=self.clears_extra_cursors(self.clear_all_output)
-        )
-        self.ipynb_convert_action = self.create_action(
-            CodeEditorActions.ConvertToPython,
-            text=_('Convert to Python file'),
-            icon=self.create_icon('python'),
-            register_action=False,
-            triggered=self.clears_extra_cursors(self.convert_notebook)
-        )
-        self.gotodef_action = self.create_action(
-            CodeEditorActions.GoToDefinition,
-            text=_('Go to definition'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.go_to_definition_from_cursor
-        )
-        self.inspect_current_object_action = self.create_action(
-            CodeEditorActions.InspectCurrentObject,
-            text=_('Inspect current object'),
-            icon=self.create_icon('MessageBoxInformation'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.sig_show_object_info
-        )
-
-        # Run actions
-        try:
-            run_cell_action = self.get_action("run cell", plugin=Plugins.Run)
-            run_cell_and_advance_action = self.get_action(
-                "run cell and advance", plugin=Plugins.Run
-            )
-            rerun_cell_action = self.get_action(
-                "re-run cell", plugin=Plugins.Run
-            )
-            run_selection_action = self.get_action(
-                "run selection and advance", plugin=Plugins.Run
-            )
-        except KeyError:
-            # This is necessary for our tests because some of them need to run
-            # independently of other plugins.
-            run_cell_action = None
-
-        # Zoom actions
-        zoom_in_action = self.create_action(
-            CodeEditorActions.ZoomIn,
-            text=_('Zoom in'),
-            icon=self.create_icon('zoom_in'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.zoom_in
-        )
-        zoom_out_action = self.create_action(
-            CodeEditorActions.ZoomOut,
-            text=_('Zoom out'),
-            icon=self.create_icon('zoom_out'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.zoom_out
-        )
-        zoom_reset_action = self.create_action(
-            CodeEditorActions.ZoomReset,
-            text=_('Zoom reset'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.zoom_reset
-        )
-
-        # Docstring
-        writer = self.writer_docstring
-        self.docstring_action = self.create_action(
-            CodeEditorActions.Docstring,
-            text=_('Generate docstring'),
-            register_shortcut=True,
-            register_action=False,
-            triggered=writer.write_docstring_at_first_line_of_function
-        )
-
-        # Document formatting
-        formatter = self.get_conf(
-            ('provider_configuration', 'lsp', 'values', 'formatting'),
-            default='',
-            section='completions',
-        )
-        self.format_action = self.create_action(
-            CodeEditorActions.Autoformat,
-            text=_('Format file or selection with {0}').format(
-                    formatter.capitalize()),
-            icon=self.create_icon("transparent"),
-            register_shortcut=True,
-            register_action=False,
-            triggered=self.clears_extra_cursors(self.format_document_or_range)
-        )
-        self.format_action.setEnabled(False)
-
-        # -- Build menu
-        self.menu = self.create_menu(
-            CodeEditorMenus.ContextMenu, register=False
-        )
-
-        # Run section
-        if run_cell_action is not None:
-            for menu_action in [
-                run_cell_action,
-                run_cell_and_advance_action,
-                rerun_cell_action,
-                run_selection_action,
-            ]:
-                self.add_item_to_menu(
-                    menu_action,
-                    self.menu,
-                    section=CodeEditorContextMenuSections.RunSection
-                )
-
-        # Inspect section
-        inspect_actions = [
-            self.gotodef_action, self.inspect_current_object_action
-        ]
-        for menu_action in inspect_actions:
-            self.add_item_to_menu(
-                menu_action,
-                self.menu,
-                section=CodeEditorContextMenuSections.InspectSection
-            )
-
-        # Undo/redo section
-        undo_redo_actions = [self.undo_action, self.redo_action]
-        for menu_action in undo_redo_actions:
-            self.add_item_to_menu(
-                menu_action,
-                self.menu,
-                section=CodeEditorContextMenuSections.UndoRedoSection
-            )
-
-        # Edit section
-        edit_actions = [
-            self.cut_action,
-            self.copy_action,
-            self.paste_action,
-            selectall_action
-        ]
-        for menu_action in edit_actions:
-            self.add_item_to_menu(
-                menu_action,
-                self.menu,
-                section=CodeEditorContextMenuSections.EditSection
-            )
-
-        # Nbformat section
-        if nbformat is not None:
-            nb_actions = [
-                self.clear_all_output_action, self.ipynb_convert_action
-            ]
-            for menu_action in nb_actions:
-                self.add_item_to_menu(
-                    menu_action,
-                    self.menu,
-                    section=CodeEditorContextMenuSections.NbformatSections
-                )
-
-        # Zoom section
-        zoom_actions = [
-            zoom_in_action, zoom_out_action, zoom_reset_action
-        ]
-        for menu_action in zoom_actions:
-            self.add_item_to_menu(
-                menu_action,
-                self.menu,
-                section=CodeEditorContextMenuSections.ZoomSection
-            )
-
-        # Refactor/code section
-        refactor_code_actions = [
-            toggle_comment_action, self.docstring_action, self.format_action
-        ]
-        for menu_action in refactor_code_actions:
-            self.add_item_to_menu(
-                menu_action,
-                self.menu,
-                section=CodeEditorContextMenuSections.RefactorCodeSection
-            )
-
-        # -- Read-only context-menu
-        self.readonly_menu = self.create_menu(
-            CodeEditorMenus.ReadOnlyMenu, register=False
-        )
-
-        # Copy section
-        self.add_item_to_menu(
-            self.copy_action,
-            self.readonly_menu,
-            section=CodeEditorContextMenuSections.CopySection
-        )
-
-        # Others section
-        other_actions = [selectall_action, self.gotodef_action]
-        for menu_action in other_actions:
-            self.add_item_to_menu(
-                self.copy_action,
-                self.readonly_menu,
-                section=CodeEditorContextMenuSections.OthersSection
-            )
-
     def keyReleaseEvent(self, event):
         """Override Qt method."""
         self.sig_key_released.emit(event)
         key = event.key()
         direction_keys = {Qt.Key_Up, Qt.Key_Left, Qt.Key_Right, Qt.Key_Down}
-        if key in direction_keys:
-            self.request_cursor_event()
 
         # Update decorations after releasing these keys because they don't
         # trigger the emission of the valueChanged signal in
@@ -3694,7 +3636,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             self.timer_syntax_highlight.start()
 
         self._restore_editor_cursor_and_selections()
-        super(CodeEditor, self).keyReleaseEvent(event)
+        super().keyReleaseEvent(event)
         event.ignore()
 
     def event(self, event):
@@ -3703,7 +3645,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             event.ignore()
             return False
         else:
-            return super(CodeEditor, self).event(event)
+            return super().event(event)
 
     def _handle_keypress_event(self, event):
         """Handle keypress events."""
@@ -3711,7 +3653,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
         # Trigger the following actions only if the event generates
         # a text change.
-        text = to_text_string(event.text())
+        text = str(event.text())
         if text:
             # The next three lines are a workaround for a quirk of
             # QTextEdit on Linux with Qt < 5.15, MacOs and Windows.
@@ -3738,6 +3680,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         # of multiple overwrite cursors. Must unset overwrite before return.
         self.setOverwriteMode(self.overwrite_mode)
         self.start_cursor_blink()  # reset cursor blink by reseting timer
+
+        # Handle key press events when using extra cursors
         if self.extra_cursors:
             self.handle_multi_cursor_keypress(event)
             self.setOverwriteMode(False)
@@ -3748,12 +3692,15 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         self.sig_key_pressed.emit(event)
 
         self._last_pressed_key = key = event.key()
-        self._last_key_pressed_text = text = to_text_string(event.text())
+        self._last_key_pressed_text = text = str(event.text())
         has_selection = self.has_selected_text()
         ctrl = event.modifiers() & Qt.ControlModifier
         shift = event.modifiers() & Qt.ShiftModifier
 
         if text:
+            # Tab introduces "\t" as text
+            if key != Qt.Key_Tab:
+                self.reject_inline_completions()
             self.clear_occurrences()
 
         if key in {Qt.Key_Up, Qt.Key_Left, Qt.Key_Right, Qt.Key_Down}:
@@ -3772,7 +3719,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                    Qt.Key_Meta, Qt.KeypadModifier]:
             self.setOverwriteMode(False)
             # The user pressed only a modifier key.
-            if ctrl:
+            if event.modifiers() == self.mouse_shortcuts['goto_definition']:
                 pos = self.mapFromGlobal(QCursor.pos())
                 pos = self.calculate_real_position_from_global(pos)
                 if self._handle_goto_uri_event(pos):
@@ -3784,6 +3731,18 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                     return
             return
 
+        # Explicitly handle undo/redo for custom undo stack
+        if event.matches(QKeySequence.Undo):
+            self.undo()
+            event.accept()
+            self.setOverwriteMode(False)
+            return
+        elif event.matches(QKeySequence.Redo):
+            self.redo()
+            event.accept()
+            self.setOverwriteMode(False)
+            return
+
         # ---- Handle hard coded and builtin actions
         operators = {'+', '-', '*', '**', '/', '//', '%', '@', '<<', '>>',
                      '&', '|', '^', '~', '<', '>', '<=', '>=', '==', '!='}
@@ -3793,6 +3752,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         if text not in self.auto_completion_characters:
             if text in operators or text in delimiters:
                 self.completion_widget.hide()
+
         if key in (Qt.Key_Enter, Qt.Key_Return):
             if not shift and not ctrl:
                 if (
@@ -3869,6 +3829,9 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                     cursor.removeSelectedText()
                 else:
                     self._handle_keypress_event(event)
+        elif key == Qt.Key_Escape:
+            self.reject_inline_completions()
+            self._handle_keypress_event(event)
         elif key == Qt.Key_Home:
             self.stdkey_home(shift, ctrl)
         elif key == Qt.Key_End:
@@ -3909,8 +3872,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             leading_text = self.get_text('sol', 'cursor')
             if leading_text.lstrip() in ('else', 'finally'):
                 ind = lambda txt: len(txt) - len(txt.lstrip())
-                prevtxt = (to_text_string(self.textCursor().block().
-                           previous().text()))
+                prevtxt = str(self.textCursor().block().previous().text())
                 if self.language == 'Python':
                     prevtxt = prevtxt.rstrip()
                 if ind(leading_text) == ind(prevtxt):
@@ -3927,8 +3889,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             leading_text = self.get_text('sol', 'cursor')
             if leading_text.lstrip() in ('elif', 'except'):
                 ind = lambda txt: len(txt)-len(txt.lstrip())
-                prevtxt = (to_text_string(self.textCursor().block().
-                           previous().text()))
+                prevtxt = str(self.textCursor().block().previous().text())
                 if self.language == 'Python':
                     prevtxt = prevtxt.rstrip()
                 if ind(leading_text) == ind(prevtxt):
@@ -3937,7 +3898,9 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         elif key == Qt.Key_Tab and not ctrl:
             # Important note: <TAB> can't be called with a QShortcut because
             # of its singular role with respect to widget focus management
-            if not has_selection and not self.tab_mode:
+            if self._inline_blocks:
+                self.accept_inline_completions()
+            elif not has_selection and not self.tab_mode:
                 self.intelligent_tab()
             else:
                 # indent the selected text
@@ -3970,7 +3933,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         cursor = self.textCursor()
         pos = cursor.position()
         cursor.select(QTextCursor.WordUnderCursor)
-        text = to_text_string(cursor.selectedText())
+        text = str(cursor.selectedText())
 
         key = self._last_pressed_key
         if key is not None:
@@ -3984,7 +3947,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         if key == Qt.Key_Backspace:
             cursor.setPosition(max(0, pos - 1), QTextCursor.MoveAnchor)
             cursor.select(QTextCursor.WordUnderCursor)
-            prev_text = to_text_string(cursor.selectedText())
+            prev_text = str(cursor.selectedText())
             cursor.setPosition(max(0, pos - 1), QTextCursor.MoveAnchor)
             cursor.setPosition(pos, QTextCursor.KeepAnchor)
             prev_char = cursor.selectedText()
@@ -3995,7 +3958,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         if text == '':
             cursor.setPosition(max(0, pos - 1), QTextCursor.MoveAnchor)
             cursor.select(QTextCursor.WordUnderCursor)
-            text = to_text_string(cursor.selectedText())
+            text = str(cursor.selectedText())
             if text != '.':
                 text = ''
 
@@ -4004,7 +3967,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         if text.startswith((')', ']', '}')):
             cursor.setPosition(pos - 1, QTextCursor.MoveAnchor)
             cursor.select(QTextCursor.WordUnderCursor)
-            text = to_text_string(cursor.selectedText())
+            text = str(cursor.selectedText())
 
         is_backspace = (
             self.is_completion_widget_visible() and key == Qt.Key_Backspace)
@@ -4048,7 +4011,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
     def run_pygments_highlighter(self):
         """Run pygments highlighter."""
         if isinstance(self.highlighter, sh.PygmentsSH):
-            self.highlighter.make_charlist()
+            self.highlighter.rehighlight()
 
     def get_pattern_at(self, coordinates):
         """
@@ -4080,10 +4043,10 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                     line_start_position = cursor.position()
 
                     cursor.setPosition(line_start_position + start,
-                                       cursor.MoveAnchor)
+                                       QTextCursor.MoveMode.MoveAnchor)
                     start_rect = self.cursorRect(cursor)
                     cursor.setPosition(line_start_position + end,
-                                       cursor.MoveAnchor)
+                                       QTextCursor.MoveMode.MoveAnchor)
                     end_rect = self.cursorRect(cursor)
                     bounding_rect = start_rect.united(end_rect)
 
@@ -4091,7 +4054,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                     if bounding_rect.contains(coordinates):
                         text = line[start:end]
                         cursor.setPosition(line_start_position + start,
-                                           cursor.KeepAnchor)
+                                           QTextCursor.MoveMode.KeepAnchor)
                         break_loop = True
                         break
 
@@ -4129,7 +4092,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
     def _handle_goto_definition_event(self, pos):
         """Check if goto definition can be applied and apply highlight."""
         text = self.get_word_at(pos)
-        if text and not sourcecode.is_keyword(to_text_string(text)):
+        if text and not sourcecode.is_keyword(str(text)):
             if not self.__cursor_changed:
                 QApplication.setOverrideCursor(QCursor(Qt.PointingHandCursor))
                 self.__cursor_changed = True
@@ -4448,20 +4411,22 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
         pos = event.pos()
         self._last_point = pos
-        alt = event.modifiers() & Qt.AltModifier
-        ctrl = event.modifiers() & Qt.ControlModifier
+        modifiers = event.modifiers()
 
-        if alt:
-            self.sig_alt_mouse_moved.emit(event)
+        if modifiers == self.mouse_shortcuts['jump_to_position']:
+            self.sig_scrollflag_shortcut_move.emit(event)
             event.accept()
             return
 
-        if ctrl:
+        if modifiers == self.mouse_shortcuts['goto_definition']:
             if self._handle_goto_uri_event(pos):
                 event.accept()
                 return
 
-        if self.go_to_definition_enabled and ctrl:
+        if (
+            self.go_to_definition_enabled and
+            modifiers == self.mouse_shortcuts['goto_definition']
+        ):
             if self._handle_goto_definition_event(pos):
                 event.accept()
                 return
@@ -4486,19 +4451,16 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
                           pygments lexer.
         :param encoding: text encoding
         """
-        super(CodeEditor, self).setPlainText(txt)
+        with self.suspend_undo_recording():
+            super().setPlainText(txt)
+        self.clear_undo_stack()
         self.new_text_set.emit()
 
     def focusOutEvent(self, event):
         """Extend Qt method"""
         self.sig_focus_changed.emit()
         self._restore_editor_cursor_and_selections()
-        super(CodeEditor, self).focusOutEvent(event)
-
-    def focusInEvent(self, event):
-        formatting_enabled = getattr(self, 'formatting_enabled', False)
-        self.sig_refresh_formatting.emit(formatting_enabled)
-        super(CodeEditor, self).focusInEvent(event)
+        super().focusOutEvent(event)
 
     def leaveEvent(self, event):
         """Extend Qt method"""
@@ -4510,95 +4472,91 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         """Override Qt method."""
         self.hide_tooltip()
 
-        ctrl = event.modifiers() & Qt.KeyboardModifier.ControlModifier
-        alt = event.modifiers() & Qt.KeyboardModifier.AltModifier
-        shift = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
-        cursor_for_pos = self.cursorForPosition(event.pos())
-        self._mouse_left_button_pressed = event.button() == Qt.LeftButton
+        modifiers = event.modifiers()
+        left_button = event.button() == Qt.LeftButton
+        self._mouse_left_button_pressed = left_button
 
+        # Handle adding cursors
         if (
-            self.multi_cursor_enabled
-            and event.button() == Qt.LeftButton
-            and ctrl
-            and alt
+            self.multi_cursor_enabled and left_button and
+            modifiers == self.mouse_shortcuts['add_remove_cursor']
         ):
-            # ---- Ctrl-Alt: multi-cursor mouse interactions
-            if shift:
-                # Ctrl-Shift-Alt click adds colum of cursors towards primary
-                # cursor
-                self.add_column_cursor(event)
-            else:  # Ctrl-Alt click adds and removes cursors
-                # Move existing primary cursor to extra_cursors list and set
-                # new primary cursor
-                self.add_remove_cursor(event)
-        else:
-            # ---- not multi-cursor
-            if event.button() == Qt.MouseButton.LeftButton:
-                self.clear_extra_cursors()
+            self.add_remove_cursor(event)
 
-            if event.button() == Qt.LeftButton and ctrl:
-                TextEditBaseWidget.mousePressEvent(self, event)
-                uri = self._last_hover_pattern_text
-                if uri:
-                    self.go_to_uri_from_cursor(uri)
-                else:
-                    self.go_to_definition_from_cursor(cursor_for_pos)
-            elif event.button() == Qt.LeftButton and alt:
-                self.sig_alt_left_mouse_pressed.emit(event)
+        elif (
+            self.multi_cursor_enabled and left_button and
+            modifiers == self.mouse_shortcuts['column_cursor']
+        ):
+            self.add_column_cursor(event)
+
+        # Handle jump (scrollflag click)
+        elif (
+            left_button
+            and modifiers == self.mouse_shortcuts['jump_to_position']
+        ):
+            self.sig_scrollflag_shortcut_click.emit(event)
+
+        # Handle goto definition
+        elif (
+            left_button
+            and modifiers == self.mouse_shortcuts['goto_definition']
+        ):
+            self.clear_extra_cursors()
+            TextEditBaseWidget.mousePressEvent(self, event)
+
+            uri = self._last_hover_pattern_text
+            if uri:
+                self.go_to_uri_from_cursor(uri)
             else:
-                TextEditBaseWidget.mousePressEvent(self, event)
+                cursor_for_pos = self.cursorForPosition(event.pos())
+                self.go_to_definition_from_cursor(cursor_for_pos)
+
+        else:
+            if left_button:
+                self.clear_extra_cursors()
+            TextEditBaseWidget.mousePressEvent(self, event)
 
     def mouseReleaseEvent(self, event):
         """Override Qt method."""
         if event.button() == Qt.LeftButton:
             self._mouse_left_button_pressed = False
 
-        self.request_cursor_event()
         TextEditBaseWidget.mouseReleaseEvent(self, event)
 
     def contextMenuEvent(self, event):
         """Reimplement Qt method"""
-        nonempty_selection = self.has_selected_text()
-        self.copy_action.setEnabled(nonempty_selection)
-        self.cut_action.setEnabled(nonempty_selection)
-        self.clear_all_output_action.setVisible(self.is_json() and
-                                                nbformat is not None)
-        self.ipynb_convert_action.setVisible(self.is_json() and
-                                             nbformat is not None)
-        self.gotodef_action.setVisible(self.go_to_definition_enabled)
-        self.inspect_current_object_action.setVisible(self.enable_hover)
+        for action_name in [
+            CodeEditorActions.ClearAllOutput,
+            CodeEditorActions.ConvertToPython,
+        ]:
+            action = self.get_action(action_name)
+            action.setVisible(self.is_json())
 
-        formatter = self.get_conf(
-            ('provider_configuration', 'lsp', 'values', 'formatting'),
-            default='',
-            section='completions'
+        self.get_action(CodeEditorActions.GoToDefinition).setVisible(
+            self.go_to_definition_enabled
         )
-        self.format_action.setText(_(
-            'Format file or selection with {0}').format(
-                formatter.capitalize()))
+        self.get_action(CodeEditorActions.InspectCurrentObject).setVisible(
+            self.enable_hover
+        )
 
         # Check if a docstring is writable
         writer = self.writer_docstring
         writer.line_number_cursor = self.get_line_number_at(event.pos())
         result = writer.get_function_definition_from_first_line()
 
+        docstring_action = self.get_action(CodeEditorActions.Docstring)
+        docstring_action.setData(DocstringContext(at_cursor_position=True))
+
         if result:
-            self.docstring_action.setEnabled(True)
+            docstring_action.setEnabled(True)
         else:
-            self.docstring_action.setEnabled(False)
+            docstring_action.setEnabled(False)
 
-        # Code duplication go_to_definition_from_cursor and mouse_move_event
-        cursor = self.textCursor()
-        text = to_text_string(cursor.selectedText())
-        if len(text) == 0:
-            cursor.select(QTextCursor.WordUnderCursor)
-            text = to_text_string(cursor.selectedText())
-
-        self.undo_action.setEnabled(self.document().isUndoAvailable())
-        self.redo_action.setEnabled(self.document().isRedoAvailable())
-        menu = self.menu
         if self.isReadOnly():
-            menu = self.readonly_menu
+            menu = self.get_menu(CodeEditorMenus.ReadOnlyMenu)
+        else:
+            menu = self.get_menu(CodeEditorMenus.ContextMenu)
+
         menu.popup(event.globalPos())
         event.accept()
 
@@ -4620,7 +4578,6 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         Inform Qt about the types of data that the widget accepts.
         """
         logger.debug("dragEnterEvent was received")
-        self._drag_cursor = self.cursorForPosition(event.pos())
         all_urls = mimedata2url(event.mimeData())
         if all_urls:
             # Let the parent widget handle this
@@ -4628,6 +4585,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             event.ignore()
         else:
             logger.debug("Call TextEditBaseWidget dragEnterEvent method")
+            self._drag_cursor = self.cursorForPosition(event.pos())
             TextEditBaseWidget.dragEnterEvent(self, event)
 
     def dragMoveEvent(self, event):
@@ -4739,16 +4697,15 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
             point = self.calculate_real_position(point)
             point = self.mapToGlobal(point)
 
-            self.menu_docstring = QMenuOnlyForEnter(self)
-            self.docstring_action = self.create_action(
-                CodeEditorActions.Docstring,
-                text=_("Generate docstring"),
-                icon=self.create_icon('TextFileIcon'),
-                register_action=False,
-                triggered=self.for_each_cursor(writer.write_docstring)
+            docstring_action = self.get_action(CodeEditorActions.Docstring)
+            docstring_action.setData(
+                DocstringContext(at_cursor_position=False)
             )
-            self.menu_docstring.addAction(self.docstring_action)
-            self.menu_docstring.setActiveAction(self.docstring_action)
+            if self.menu_docstring is None:
+                self.menu_docstring = QMenuOnlyForEnter(self)
+                self.menu_docstring.addAction(docstring_action)
+
+            self.menu_docstring.setActiveAction(docstring_action)
             self.menu_docstring.popup(point)
 
     def delayed_popup_docstring(self):
@@ -4757,11 +4714,22 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
         This method is called after typing '''. After typing ''', this function
         waits 300ms. If there was no input for 300ms, show the context menu.
         """
-        line_text = self.textCursor().block().text()
-        pos = self.textCursor().position()
+        # Note: we deliberately use a persistent timer connected to a bound
+        # method instead of a per-call QTimer connected to a closure. PyQt
+        # does not protect a closure connected to a signal from being
+        # garbage-collected (the closure <-> editor reference cycle can be
+        # collected while the C++ connection still points to it), which
+        # leads to a hard crash when the timer fires. Bound methods are
+        # tracked with weak references and disconnected automatically.
+        self._popup_docstring_text = self.textCursor().block().text()
+        self._popup_docstring_position = self.textCursor().position()
+        self._timer_popup_docstring.start()
 
-        timer = QTimer()
-        timer.singleShot(300, lambda: self.popup_docstring(line_text, pos))
+    def _popup_docstring_saved(self):
+        """Show the docstring popup at the saved trigger position."""
+        self.popup_docstring(
+            self._popup_docstring_text, self._popup_docstring_position
+        )
 
     def set_current_project_path(self, root_path=None):
         """

@@ -11,23 +11,101 @@
 import builtins
 import io
 import inspect
-import os
+from pathlib import Path
 import pkgutil
 import platform
 from pydoc import (
-    classname, classify_class_attrs, describe, Doc, format_exception_only,
-    Helper, HTMLRepr, _is_bound_method, ModuleScanner, locate, replace,
-    visiblename, isdata, getdoc, deque, _split_list)
+    classname,
+    classify_class_attrs,
+    describe,
+    Doc,
+    format_exception_only,
+    Helper,
+    HTMLRepr,
+    _is_bound_method,
+    ModuleScanner,
+    locate,
+    replace,
+    visiblename,
+    isdata,
+    getdoc,
+    deque,
+    _split_list,
+)
 import re
 import sys
 import tokenize
+from urllib.parse import unquote, urlsplit
+from urllib.request import url2pathname
 import warnings
 
 # Local imports
 from spyder.api.fonts import SpyderFontsMixin, SpyderFontType
-from spyder.config.base import _, DEV
-from spyder.config.gui import is_dark_interface
-from spyder.py3compat import to_text_string
+from spyder.api.translations import _
+from spyder.config.base import DEV
+from spyder.utils.theme_manager import THEME_MANAGER
+
+
+# HTTP path prefix mapped to the active theme directory (pydoc.css + rc/).
+# CSS uses relative url(rc/...), so those requests must share this prefix.
+_THEME_STATIC_PREFIX = "theme"
+_THEME_CONTENT_TYPES = {
+    ".css": "text/css; charset=UTF-8",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".gif": "image/gif",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+}
+
+
+def _theme_url_parts(url):
+    """Return path segments after stripping query string and decoding."""
+    parsed_path = unquote(urlsplit(url).path)
+    return [part for part in parsed_path.lstrip("/").split("/") if part]
+
+
+def _is_theme_asset_request(url):
+    """Return True if url is under the theme static prefix."""
+    parts = _theme_url_parts(url)
+    return bool(parts) and parts[0] == _THEME_STATIC_PREFIX
+
+
+def _resolve_theme_asset(url):
+    """Map ``/theme/<rel>`` to a file under the current theme CSS directory.
+
+    Returns a Path if the file exists and is an allowed type, else None.
+    Rejects path traversal and files outside the theme directory.
+    """
+    parts = _theme_url_parts(url)
+    if not parts or parts[0] != _THEME_STATIC_PREFIX:
+        return None
+
+    rel_parts = parts[1:]
+    if not rel_parts or any(part in (".", "..") for part in rel_parts):
+        return None
+
+    suffix = Path(rel_parts[-1]).suffix.lower()
+    if suffix not in _THEME_CONTENT_TYPES:
+        return None
+
+    try:
+        theme_dir = Path(
+            THEME_MANAGER.get_css_path(css_file="pydoc.css")
+        ).resolve()
+    except (FileNotFoundError, ValueError):
+        return None
+
+    asset = theme_dir.joinpath(*rel_parts).resolve()
+    try:
+        asset.relative_to(theme_dir)
+    except ValueError:
+        return None
+
+    if not asset.is_file():
+        return None
+
+    return asset
 
 
 class CustomHTMLDoc(Doc, SpyderFontsMixin):
@@ -164,12 +242,17 @@ class CustomHTMLDoc(Doc, SpyderFontsMixin):
         """Make a link to source file."""
         return '<a href="file:%s">%s</a>' % (url, path)
 
-    def markup(self, text, escape=None, funcs={}, classes={}, methods={}):
+    def markup(
+        self, text, escape=None, funcs=None, classes=None, methods=None
+    ):
         """
         Mark up some plain text, given a context of symbols to look for.
 
         Each context dictionary maps object names to anchor names.
         """
+        funcs = {} if funcs is None else funcs
+        classes = {} if classes is None else classes
+        methods = {} if methods is None else methods
         escape = escape or self.escape
         results = []
         here = 0
@@ -370,9 +453,11 @@ class CustomHTMLDoc(Doc, SpyderFontsMixin):
 
         return result
 
-    def docclass(self, object, name=None, mod=None, funcs={}, classes={},
+    def docclass(self, object, name=None, mod=None, funcs=None, classes=None,
                  *ignored):
         """Produce HTML documentation for a class object."""
+        funcs = {} if funcs is None else funcs
+        classes = {} if classes is None else classes
         realname = object.__name__
         name = name or realname
         bases = object.__bases__
@@ -645,11 +730,11 @@ class CustomHTMLDoc(Doc, SpyderFontsMixin):
 def _url_handler(url, content_type="text/html"):
     """Pydoc url handler for use with the pydoc server.
 
-    If the content_type is 'text/css', the _pydoc.css style
-    sheet is read and returned if it exits.
-
     If the content_type is 'text/html', then the result of
     get_html_page(url) is returned.
+
+    Theme CSS and ``rc/`` images are served by the HTTP handler from
+    ``/theme/``, not by this function.
 
     See https://github.com/python/cpython/blob/master/Lib/pydoc.py
     """
@@ -657,14 +742,9 @@ def _url_handler(url, content_type="text/html"):
 
         def page(self, title, contents):
             """Format an HTML page."""
-
-            if is_dark_interface():
-                css_path = "static/css/dark_pydoc.css"
-            else:
-                css_path = "static/css/light_pydoc.css"
-
             css_link = (
-                f'<link rel="stylesheet" type="text/css" href="/{css_path}">'
+                f'<link rel="stylesheet" type="text/css" '
+                f'href="/{_THEME_STATIC_PREFIX}/pydoc.css">'
             )
 
             code_style = (
@@ -760,7 +840,7 @@ def _url_handler(url, content_type="text/html"):
 
     def html_getfile(path):
         """Get and display a source file listing safely."""
-        path = path.replace('%20', ' ')
+        path = url2pathname(path)
         with tokenize.open(path) as fp:
             lines = html.escape(fp.read())
         body = '<pre>%s</pre>' % lines
@@ -836,7 +916,7 @@ def _url_handler(url, content_type="text/html"):
             contents = '<br>'.join(html.escape(line) for line in
                                    format_exception_only(type(exc), exc))
         else:
-            contents = '%s' % to_text_string(exc)
+            contents = '%s' % str(exc)
         contents = heading + html.bigsection(url, contents, css_class="error")
         return "Error - %s" % url, contents
 
@@ -886,12 +966,7 @@ def _url_handler(url, content_type="text/html"):
 
     if url.startswith('/'):
         url = url[1:]
-    if content_type == 'text/css':
-        path_here = os.path.dirname(os.path.realpath(__file__))
-        css_path = os.path.join(path_here, url)
-        with open(css_path) as fp:
-            return ''.join(fp.readlines())
-    elif content_type == 'text/html':
+    if content_type == 'text/html':
         return get_html_page(url)
     # Errors outside the url handler are caught by the server.
     raise TypeError(
@@ -921,19 +996,33 @@ def _start_server(urlhandler, hostname, port):
             """Process a request from an HTML browser.
 
             The URL received is in self.path.
-            Get an HTML page from self.urlhandler and send it.
+            Theme static files are served from disk; HTML comes from
+            self.urlhandler.
             """
-            if self.path.endswith('.css'):
-                content_type = 'text/css'
-            else:
-                content_type = 'text/html'
-            self.send_response(200)
-            self.send_header(
-                'Content-Type', '%s; charset=UTF-8' % content_type)
-            self.end_headers()
             try:
-                self.wfile.write(self.urlhandler(
-                    self.path, content_type).encode('utf-8'))
+                if _is_theme_asset_request(self.path):
+                    asset = _resolve_theme_asset(self.path)
+                    if asset is None:
+                        self.send_error(404)
+                        return
+
+                    body = asset.read_bytes()
+                    content_type = _THEME_CONTENT_TYPES[asset.suffix.lower()]
+                    self.send_response(200)
+                    self.send_header('Content-Type', content_type)
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                payload = self.urlhandler(self.path, "text/html").encode(
+                    "utf-8"
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=UTF-8")
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
             except ConnectionAbortedError:
                 # Needed to handle error when client closes the connection,
                 # for example when the client stops the load of the previously

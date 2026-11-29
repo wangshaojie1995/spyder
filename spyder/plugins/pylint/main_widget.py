@@ -12,6 +12,7 @@
 # pylint: disable=R0201
 
 # Standard library imports
+import json
 import os
 import os.path as osp
 import pickle
@@ -24,8 +25,13 @@ import pylint
 from qtpy.compat import getopenfilename
 from qtpy.QtCore import (QByteArray, QProcess, QProcessEnvironment, Signal,
                          Slot)
-from qtpy.QtWidgets import (QComboBox, QInputDialog, QLabel, QMessageBox,
-                            QTreeWidgetItem, QStackedWidget, QVBoxLayout)
+from qtpy.QtWidgets import (
+    QComboBox,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
+    QTreeWidgetItem,
+)
 from spyder_kernels.utils.pythonenv import is_conda_env
 
 # Local imports
@@ -42,7 +48,6 @@ from spyder.utils.palette import SpyderPalette
 from spyder.widgets.comboboxes import (PythonModulesComboBox,
                                        is_module_or_package)
 from spyder.widgets.onecolumntree import OneColumnTree, OneColumnTreeActions
-from spyder.widgets.helperwidgets import PaneEmptyWidget
 
 
 # --- Constants
@@ -160,14 +165,14 @@ class ResultsTree(OneColumnTree):
         self.data = None
         self.set_title("")
 
-    def activated(self, item):
+    def on_item_activated(self, item):
         """Double-click event"""
         data = self.data.get(id(item))
         if data is not None:
             fname, lineno = data
             self.sig_edit_goto_requested.emit(fname, lineno, "")
 
-    def clicked(self, item):
+    def on_item_clicked(self, item):
         """Click event."""
         if isinstance(item, CategoryItem):
             if item.isExpanded():
@@ -175,7 +180,7 @@ class ResultsTree(OneColumnTree):
             else:
                 self.expandItem(item)
         else:
-            self.activated(item)
+            self.on_item_activated(item)
 
     def clear_results(self):
         self.clear()
@@ -244,6 +249,7 @@ class ResultsTree(OneColumnTree):
                 else:
                     parent = title_item
 
+                message_string = ""
                 if len(msg_id) > 1:
                     if not message_name:
                         message_string = "{msg_id} "
@@ -264,7 +270,16 @@ class PylintWidget(PluginMainWidget):
     """
     Pylint widget.
     """
+    # PluginMainWidget API
     ENABLE_SPINNER = True
+    SHOW_MESSAGE_WHEN_EMPTY = True
+    IMAGE_WHEN_EMPTY = "code-analysis"
+    MESSAGE_WHEN_EMPTY = _("Code not analyzed yet")
+    DESCRIPTION_WHEN_EMPTY = _(
+        "Run an analysis using Pylint to get feedback on style issues, bad "
+        "practices, potential bugs, and suggested improvements in your code."
+    )
+    HELP_URL = "https://docs.spyder-ide.org/current/panes/pylint"
 
     DATAPATH = get_conf_path("pylint.results")
     VERSION = "1.1.0"
@@ -316,14 +331,7 @@ class PylintWidget(PluginMainWidget):
         self.datelabel.ID = PylintWidgetToolbarItems.DateLabel
 
         self.treewidget = ResultsTree(self)
-        self.pane_empty = PaneEmptyWidget(
-            self,
-            "code-analysis",
-            _("Code not analyzed yet"),
-            _("Run an analysis using Pylint to get feedback on "
-              "style issues, bad practices, potential bugs, "
-              "and suggested improvements in your code.")
-        )
+        self.set_content_widget(self.treewidget)
 
         if osp.isfile(self.DATAPATH):
             try:
@@ -339,15 +347,6 @@ class PylintWidget(PluginMainWidget):
         self.filecombo.setInsertPolicy(QComboBox.InsertPolicy.InsertAtTop)
         for fname in self.curr_filenames[::-1]:
             self.set_filename(fname)
-
-        # Layout
-        self.stacked_widget = QStackedWidget(self)
-        self.stacked_widget.addWidget(self.pane_empty)
-        self.stacked_widget.addWidget(self.treewidget)
-
-        layout = QVBoxLayout()
-        layout.addWidget(self.stacked_widget)
-        self.setLayout(layout)
 
         # Signals
         self.filecombo.valid.connect(self._check_new_file)
@@ -625,7 +624,7 @@ class PylintWidget(PluginMainWidget):
             The valur to set  the maximum history depth. If no value is
             provided, an input dialog will be launched. Default is None.
         """
-        if value is None:
+        if value is None or isinstance(value, bool):
             dialog = QInputDialog(self)
 
             # Set dialog properties
@@ -784,17 +783,17 @@ class PylintWidget(PluginMainWidget):
             text = _("Source code has not been rated yet.")
             self.treewidget.clear_results()
             date_text = ""
-            self.stacked_widget.setCurrentWidget(self.pane_empty)
+            self.show_empty_message()
         else:
             datetime, rate, previous_rate, results = data
             if rate is None:
-                self.stacked_widget.setCurrentWidget(self.treewidget)
+                self.show_content_widget()
                 text = _("Analysis did not succeed "
                          "(see output for more details).")
                 self.treewidget.clear_results()
                 date_text = ""
             else:
-                self.stacked_widget.setCurrentWidget(self.treewidget)
+                self.show_content_widget()
                 text_style = "<span style=\"color: %s\"><b>%s </b></span>"
                 rate_style = "<span style=\"color: %s\"><b>%s</b></span>"
                 prevrate_style = "<span style=\"color: %s\">%s</span>"
@@ -860,7 +859,7 @@ class PylintWidget(PluginMainWidget):
 
         If `filename` is provided, the dialog is not used.
         """
-        if filename is None:
+        if filename is None or isinstance(filename, bool):
             self.sig_redirect_stdio_requested.emit(False)
             filename, _selfilter = getopenfilename(
                 self,
@@ -915,9 +914,7 @@ class PylintWidget(PluginMainWidget):
             command_args = [
                 "-m",
                 "pylint",
-                "--output-format=text",
-                "--msg-template="
-                '{msg_id}:{symbol}:{line:3d},{column}: {msg}"',
+                "--output-format=json2",
             ]
 
         path_of_custom_interpreter = self.test_for_custom_interpreter()
@@ -965,12 +962,50 @@ class PylintWidget(PluginMainWidget):
 
         return process_environment
 
-    def parse_output(self, output):
+    def parse_output(self, output: str) -> tuple[str, str, dict]:
         """
-        Parse output and return current revious rate and results.
+        Parse Pylint output, handling Pylint's json2 format or the previous
+        Spyder text format, and return the current score, previous score and
+        results.
+        """
+        if output.startswith("{"):
+            return self.parse_json_output(output)
+        else:
+            return self.parse_text_output(output)
+
+    def parse_json_output(self, output: str) -> tuple[str, str, dict]:
+        """
+        Parse Pylint output following its json2 format, and return the current
+        score, previous score and results.
+
+        The json2 format does not provide the previous score, so it is always
+        set as an empty string.
+        """
+        parsed = json.loads(output)
+        results: dict = {"C:": [], "R:": [], "W:": [], "E:": []}
+
+        for message in parsed["messages"]:
+            message_type = message["messageId"][0]
+
+            pylint_item = (
+                message["module"],
+                message["line"],
+                message["message"],
+                message["messageId"],
+                message["symbol"],
+            )
+
+            results[message_type + ":"].append(pylint_item)
+
+        return str(parsed["statistics"]["score"]), "", results
+
+    def parse_text_output(self, output: str) -> tuple[str, str, dict]:
+        """
+        Parse Pylint output following the format defined in get_command and
+        return the current score, previous score and results.
         """
         # Convention, Refactor, Warning, Error
-        results = {"C:": [], "R:": [], "W:": [], "E:": []}
+        results: dict = {"C:": [], "R:": [], "W:": [], "E:": []}
         txt_module = "************* Module "
 
         module = ""  # Should not be needed - just in case something goes wrong

@@ -21,12 +21,22 @@ from flaky import flaky
 import numpy
 from packaging.version import parse
 from pandas import (
-    __version__ as pandas_version, DataFrame, date_range, read_csv, concat,
-    Index, RangeIndex, MultiIndex, CategoricalIndex, Series)
+    __version__ as pandas_version,
+    DataFrame,
+    date_range,
+    read_csv,
+    read_json,
+    concat,
+    Index,
+    RangeIndex,
+    MultiIndex,
+    CategoricalIndex,
+    Series,
+)
 from pandas.testing import assert_frame_equal
 import pytest
 from qtpy.QtGui import QColor
-from qtpy.QtCore import Qt, QTimer
+from qtpy.QtCore import QItemSelection, QItemSelectionModel, Qt, QTimer
 from qtpy.QtWidgets import QDialog, QInputDialog, QMessageBox
 
 # Local imports
@@ -112,42 +122,6 @@ def test_dataframemodel_index_sort(qtbot):
     index.sort(-1, order=Qt.DescendingOrder)
     assert data_index(index, 0, 0, Qt.DisplayRole) == '9'
     assert data_index(index, 9, 0, Qt.DisplayRole) == '0'
-
-
-def test_dataframe_to_type(qtbot):
-    """Regression test for spyder-ide/spyder#12296"""
-    # Setup editor
-    d = {'col1': [1, 2], 'col2': [3, 4]}
-    df = DataFrame(data=d)
-    editor = DataFrameEditor()
-    assert editor.setup_and_check(df, 'Test DataFrame To action')
-    with qtbot.waitExposed(editor):
-        editor.show()
-
-    # Check editor doesn't have changes to save and select an initial element
-    assert not editor.btn_save_and_close.isEnabled()
-    view = editor.dataTable
-    view.setCurrentIndex(view.model().index(0, 0))
-
-    # Show context menu, go down until `Convert to`, and open submenu
-    view.menu.render()
-    view.menu.show()
-    for _ in range(100):
-        activeAction = view.menu.activeAction()
-        if activeAction and activeAction.text() == 'Convert to':
-            qtbot.keyPress(view.menu, Qt.Key_Return)
-            break
-        qtbot.keyPress(view.menu, Qt.Key_Down)
-    else:
-        raise RuntimeError('Item "Convert to" not found')
-
-    # Select first option, which is `To bool`
-    submenu = activeAction.menu()
-    qtbot.keyPress(submenu, Qt.Key_Return)
-    qtbot.wait(1000)
-
-    # Check that changes where made from the editor
-    assert editor.btn_save_and_close.isEnabled()
 
 
 def test_dataframe_editor_shows_scrollbar(qtbot):
@@ -646,13 +620,13 @@ def test_dataframeeditor_menu_options(qtbot, monkeypatch):
     view.setCurrentIndex(view.model().index(1, 0))
     assert dfm.rowCount() == 2
     assert dfm.columnCount() == 1
-    view.remove_row_action.triggered.emit(True)
+    view.remove_row_action.triggered.emit()
     assert editor.btn_save_and_close.isEnabled()
     assert dfm.rowCount() == 1
 
     # test remove item2 (row)
     view.setCurrentIndex(view.model().index(0, 0))
-    view.remove_row_action.triggered.emit(True)
+    view.remove_row_action.triggered.emit()
     assert editor.btn_save_and_close.isEnabled()
     assert dfm.rowCount() == 0
     qtbot.mouseClick(editor.btn_save_and_close, Qt.LeftButton)
@@ -663,7 +637,7 @@ def test_dataframeeditor_menu_options(qtbot, monkeypatch):
     view.setCurrentIndex(view.model().index(0, 0))
     assert dfm.rowCount() == 2
     assert dfm.columnCount() == 1
-    view.remove_col_action.triggered.emit(True)
+    view.remove_col_action.triggered.emit()
     assert dfm.columnCount() == 0
     assert editor.btn_save_and_close.isEnabled()
     qtbot.mouseClick(editor.btn_save_and_close, Qt.LeftButton)
@@ -674,47 +648,47 @@ def test_dataframeeditor_menu_options(qtbot, monkeypatch):
     view.setCurrentIndex(view.model().index(0, 0))
     assert dfm.rowCount() == 3
     assert dfm.columnCount() == 2
-    view.insert_action_above.triggered.emit(True)
+    view.insert_action_above.triggered.emit()
     assert dfm.rowCount() == 4
     assert dfm.columnCount() == 2
 
     # test insert bellow
     view.setCurrentIndex(view.model().index(2, 0))
-    view.insert_action_below.triggered.emit(True)
+    view.insert_action_below.triggered.emit()
     assert dfm.rowCount() == 5
     assert dfm.columnCount() == 2
 
     # test insert after
     view.setCurrentIndex(view.model().index(4, 1))
-    view.insert_action_after.triggered.emit(True)
+    view.insert_action_after.triggered.emit()
     assert dfm.rowCount() == 5
     assert dfm.columnCount() == 3
 
     # test insert before
     view.setCurrentIndex(view.model().index(4, 0))
-    view.insert_action_before.triggered.emit(True)
+    view.insert_action_before.triggered.emit()
     assert dfm.rowCount() == 5
     assert dfm.columnCount() == 4
 
     # duplicate row
     view.setCurrentIndex(view.model().index(0, 3))
-    view.duplicate_row_action.triggered.emit(True)
+    view.duplicate_row_action.triggered.emit()
     assert dfm.rowCount() == 6
     assert dfm.columnCount() == 4
 
     # duplicate column (2x)
     view.setCurrentIndex(view.model().index(1, 3))
-    view.duplicate_col_action.triggered.emit(True)
+    view.duplicate_col_action.triggered.emit()
     assert dfm.rowCount() == 6
     assert dfm.columnCount() == 5
     view.setCurrentIndex(view.model().index(0, 1))
-    view.duplicate_col_action.triggered.emit(True)
+    view.duplicate_col_action.triggered.emit()
     assert dfm.rowCount() == 6
     assert dfm.columnCount() == 6
 
     # test edit item
     view.setCurrentIndex(view.model().index(0, 2))
-    view.edit_action.triggered.emit(True)
+    view.edit_action.triggered.emit()
     qtbot.wait(200)
     view.setCurrentIndex(view.model().index(0, 2))
     assert data(dfm, 0, 2) == '0'
@@ -1122,6 +1096,186 @@ def test_no_convert_strings_to_unicode():
                              Qt.DisplayRole) != u"кодирование"
     assert data_index(index, 0, 0) != u'пример'
     assert data(dfm, 0, 0) != u'файла'
+
+
+def test_dataframeeditor_plot():
+    """
+    Test plotting a dataframe from the editor.
+    """
+    # Set up editor
+    test_df = DataFrame(
+        [[1,1], [2,2], [1,2], [1,3]],
+        columns=['first', 'second']
+    )
+    mock_namespacebrowser = Mock()
+    dialog = DataFrameEditor(namespacebrowser=mock_namespacebrowser)
+    assert dialog.setup_and_check(test_df, 'Test Dataframe')
+
+    # Initially, nothing is selected so action should be disabled
+    view = dialog.dataTable
+    assert view.histogram_action.isEnabled() is False
+
+    # Select first entry and check action is now enabled
+    view.setCurrentIndex(view.model().index(0, 0))
+    assert view.histogram_action.isEnabled() is True
+
+    # Trigger action and check that function in namespacebrowser is called
+    view.histogram_action.trigger()
+    mock_namespacebrowser.plot.assert_called_once()
+
+    # Check that calling the plot function passed to the namespacebrowser
+    # calls the `hist` member function of the dataframe
+    mock_figure = Mock()
+    axis = mock_figure.subplots.return_value
+    plot_function = mock_namespacebrowser.plot.call_args.args[0]
+    with patch.object(test_df, 'hist') as mock_hist:
+        plot_function(mock_figure)
+    mock_hist.assert_called_once_with(ax=axis, column=['first'])
+
+    # Select the (0,0) and (0,1) items
+    top_left = view.model().index(0, 0)
+    top_right = view.model().index(0, 1)
+    view.selectionModel().select(
+        QItemSelection(top_left, top_right),
+        QItemSelectionModel.Select
+    )
+
+    # Trigger action and check as before
+    mock_namespacebrowser.plot.reset_mock()
+    view.histogram_action.trigger()
+    mock_namespacebrowser.plot.assert_called_once()
+    plot_function = mock_namespacebrowser.plot.call_args.args[0]
+    with patch.object(test_df, 'hist') as mock_hist:
+        plot_function(mock_figure)
+    mock_hist.assert_called_once_with(ax=axis, column=['first', 'second'])
+
+
+def test_dataframeeditor_readonly(qtbot):
+    """
+    Test that a read-only dataframe editor has no "Save and Close" button and
+    that the data can not be edited.
+    """
+    df = DataFrame([[0, 10], [1, 20], [2, 40]])
+    editor = DataFrameEditor(readonly=True)
+    editor.setup_and_check(df)
+    model = editor.dataModel
+    view = editor.dataTable
+    view.setCurrentIndex(model.index(0, 0))
+
+    assert editor.btn_save_and_close is None
+    assert not (model.flags(model.index(0, 0)) & Qt.ItemFlag.ItemIsEditable)
+    assert not editor.dataTable.edit_action.isEnabled()
+
+
+def test_dataframeeditor_remove_column(qtbot):
+    """
+    Test that removing a column from a dataframe works as expected.
+    """
+    df = DataFrame({'num': [1, 2, 3], 'square': [1, 4, 9]})
+    editor = DataFrameEditor()
+    editor.setup_and_check(df)
+    model = editor.dataModel
+    view = editor.dataTable
+    view.setCurrentIndex(model.index(0, 0))
+    view.remove_item(force=True, axis=1)
+
+    expected = DataFrame({'square': [1, 4, 9]})
+    assert_frame_equal(model.df, expected)
+
+
+def test_dataframeeditor_remove_column_with_strings(qtbot):
+    """
+    Test that after removing the first column from a dataframe with a column of
+    numbers and a column of strings, the background color of the remaining
+    cells is the specified color for strings.
+
+    Regression test for spyder-ide/spyder#24796.
+    """
+    df = DataFrame({'num': [1, 2, 3], 'word': ['one', 'two', 'three']})
+    editor = DataFrameEditor()
+    editor.setup_and_check(df)
+    model = editor.dataModel
+    view = editor.dataTable
+    view.setCurrentIndex(model.index(0, 0))
+    view.remove_item(force=True, axis=1)
+
+    expected = DataFrame({'word': ['one', 'two', 'three']})
+    assert_frame_equal(model.df, expected)
+
+    h, s, v, dummy = QColor(
+        dataframeeditor.BACKGROUND_NONNUMBER_COLOR
+    ).getHsvF()
+    a = dataframeeditor.BACKGROUND_STRING_ALPHA
+    assert colorclose(bgcolor(model, 0, 0), (h, s, v, a))
+
+
+def test_dataframeeditor_export(qtbot, tmpdir):
+    """
+    Test exporting a dataframe from the editor to CSV, Excel, and JSON formats.
+    """
+    test_df = DataFrame(
+        [[1, 2], [3, 4]],
+        columns=['first', 'second']
+    )
+    editor = DataFrameEditor()
+    assert editor.setup_and_check(test_df, 'Test Dataframe')
+    view = editor.dataTable
+
+    # Test exporting to CSV
+    csv_file = os.path.join(str(tmpdir), "export.csv")
+    with patch(
+        'spyder.plugins.variableexplorer.widgets.dataframeeditor.getsavefilename',
+        return_value=(csv_file, "CSV file (*.csv)")
+    ):
+        view.export_action.trigger()
+
+    assert os.path.exists(csv_file)
+    loaded_df = read_csv(csv_file)
+    expected_df = test_df.reset_index(drop=True)
+    assert_frame_equal(loaded_df, expected_df)
+
+    # Test exporting to Excel (mocking to_excel to avoid dependencies on openpyxl/xlsxwriter)
+    excel_file = os.path.join(str(tmpdir), "export.xlsx")
+    with patch(
+        'spyder.plugins.variableexplorer.widgets.dataframeeditor.getsavefilename',
+        return_value=(excel_file, "Excel file (*.xlsx)")
+    ):
+        with patch.object(test_df, 'to_excel') as mock_to_excel:
+            view.export_action.trigger()
+            mock_to_excel.assert_called_once_with(excel_file, index=False)
+
+    # Test exporting to JSON
+    json_file = os.path.join(str(tmpdir), "export.json")
+    with patch(
+        'spyder.plugins.variableexplorer.widgets.dataframeeditor.getsavefilename',
+        return_value=(json_file, "JSON file (*.json)")
+    ):
+        view.export_action.trigger()
+
+    assert os.path.exists(json_file)
+    loaded_df = read_json(json_file)
+    assert_frame_equal(loaded_df, expected_df)
+
+    # Test exporting to JSON with custom index
+    custom_df = DataFrame(
+        [[1, 2], [3, 4]],
+        index=['a', 'b'],
+        columns=['first', 'second']
+    )
+    custom_editor = DataFrameEditor()
+    assert custom_editor.setup_and_check(custom_df, 'Custom Dataframe')
+    custom_view = custom_editor.dataTable
+
+    json_file_custom = os.path.join(str(tmpdir), "export_custom.json")
+    with patch(
+        'spyder.plugins.variableexplorer.widgets.dataframeeditor.getsavefilename',
+        return_value=(json_file_custom, "JSON file (*.json)")
+    ):
+        custom_view.export_action.trigger()
+
+    assert os.path.exists(json_file_custom)
+    loaded_custom_df = read_json(json_file_custom, orient='index')
+    assert_frame_equal(loaded_custom_df, custom_df)
 
 
 if __name__ == "__main__":

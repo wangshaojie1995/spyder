@@ -17,16 +17,25 @@ Original file:
 """
 
 # Standard library imports
-import weakref
+from __future__ import annotations
+import os
 import os.path as osp
+import re
+import time
+import weakref
 
 # Third party imports
-from qtpy.QtCore import QTimer, Qt
-from qtpy.QtGui import (QColor, QTextBlockUserData, QTextCursor, QTextBlock,
-                        QTextDocument)
+from qtpy.QtCore import QTimer
+from qtpy.QtGui import (
+    QColor,
+    QTextBlockUserData,
+    QTextCursor,
+    QTextBlock,
+    QTextDocument,
+    QTextFormat,
+)
 
 # Local imports
-from spyder.py3compat import to_text_string
 from spyder.utils import encoding
 
 
@@ -70,9 +79,12 @@ def is_block_safe(block):
 
 
 class BlockUserData(QTextBlockUserData):
-    def __init__(self, editor, color=None, selection_start=None,
-                 selection_end=None):
+
+    def __init__(
+        self, editor, color=None, selection_start=None, selection_end=None
+    ):
         QTextBlockUserData.__init__(self)
+
         self.editor = editor
         self.breakpoint = False
         self.breakpoint_condition = None
@@ -85,6 +97,9 @@ class BlockUserData(QTextBlockUserData):
         self.selection_start = selection_start
         self.selection_end = selection_end
 
+        # To tell where an inline completion text starts in the block
+        self.inline_completion_start: int | None = None
+
     def _selection(self):
         """
         Function to compute the selection.
@@ -95,19 +110,21 @@ class BlockUserData(QTextBlockUserData):
             return None
         document = self.editor.document()
         cursor = self.editor.textCursor()
-        block = document.findBlockByNumber(self.selection_start['line'])
+        block = document.findBlockByNumber(self.selection_start.line)
         cursor.setPosition(block.position())
         cursor.movePosition(QTextCursor.StartOfBlock)
         cursor.movePosition(
-            QTextCursor.NextCharacter, n=self.selection_start['character'])
+            QTextCursor.NextCharacter, n=self.selection_start.character
+        )
         block2 = document.findBlockByNumber(
-            self.selection_end['line'])
+            self.selection_end.line)
         cursor.setPosition(block2.position(), QTextCursor.KeepAnchor)
         cursor.movePosition(
             QTextCursor.StartOfBlock, mode=QTextCursor.KeepAnchor)
         cursor.movePosition(
-            QTextCursor.NextCharacter, n=self.selection_end['character'],
-            mode=QTextCursor.KeepAnchor)
+            QTextCursor.NextCharacter, n=self.selection_end.character,
+            mode=QTextCursor.KeepAnchor
+        )
         return QTextCursor(cursor)
 
 
@@ -209,11 +226,17 @@ class TextHelper(object):
         line = min(line, self.line_count())
         text_cursor = self._move_cursor_to(line)
         if column:
-            text_cursor.movePosition(text_cursor.Right, text_cursor.MoveAnchor,
-                                     column)
+            text_cursor.movePosition(
+                QTextCursor.MoveOperation.Right,
+                QTextCursor.MoveMode.MoveAnchor,
+                column
+            )
         if end_column:
-            text_cursor.movePosition(text_cursor.Right, text_cursor.KeepAnchor,
-                                     end_column)
+            text_cursor.movePosition(
+                QTextCursor.MoveOperation.Right,
+                QTextCursor.MoveMode.KeepAnchor,
+                end_column
+            )
         if move:
             block = text_cursor.block()
             self.unfold_if_colapsed(text_cursor)
@@ -224,7 +247,7 @@ class TextHelper(object):
             else:
                 self._editor.focus_in.connect(
                     self._editor.center_cursor_on_next_focus)
-            if word and to_text_string(word) in to_text_string(block.text()):
+            if word and str(word) in str(block.text()):
                 self._editor.find(word, QTextDocument.FindCaseSensitively)
         return text_cursor
 
@@ -294,7 +317,10 @@ class TextHelper(object):
         # select char by char until we are at the original cursor position.
         while not text_cursor.atStart():
             text_cursor.movePosition(
-                text_cursor.Left, text_cursor.KeepAnchor, 1)
+                QTextCursor.MoveOperation.Left,
+                QTextCursor.MoveMode.KeepAnchor,
+                1
+            )
             try:
                 char = text_cursor.selectedText()[0]
                 word_separators = editor.word_separators
@@ -311,8 +337,11 @@ class TextHelper(object):
             # select the resot of the word
             text_cursor.setPosition(end_pos)
             while not text_cursor.atEnd():
-                text_cursor.movePosition(text_cursor.Right,
-                                         text_cursor.KeepAnchor, 1)
+                text_cursor.movePosition(
+                    QTextCursor.MoveOperation.Right,
+                    QTextCursor.MoveMode.KeepAnchor,
+                    1
+                )
                 char = text_cursor.selectedText()[0]
                 selected_txt = text_cursor.selectedText()
                 if (selected_txt in word_separators and
@@ -323,7 +352,7 @@ class TextHelper(object):
                 text_cursor.setPosition(end_pos)
         # now that we habe the boundaries, we can select the text
         text_cursor.setPosition(start_pos)
-        text_cursor.setPosition(end_pos, text_cursor.KeepAnchor)
+        text_cursor.setPosition(end_pos, QTextCursor.MoveMode.KeepAnchor)
         return text_cursor
 
     def word_under_mouse_cursor(self):
@@ -411,7 +440,7 @@ class TextHelper(object):
         """
         editor = self._editor
         text_cursor = self._move_cursor_to(line_nbr)
-        text_cursor.select(text_cursor.LineUnderCursor)
+        text_cursor.select(QTextCursor.SelectionType.LineUnderCursor)
         text_cursor.insertText(new_text)
         editor.setTextCursor(text_cursor)
 
@@ -419,8 +448,11 @@ class TextHelper(object):
         """Removes the last line of the document."""
         editor = self._editor
         text_cursor = editor.textCursor()
-        text_cursor.movePosition(text_cursor.End, text_cursor.MoveAnchor)
-        text_cursor.select(text_cursor.LineUnderCursor)
+        text_cursor.movePosition(
+            QTextCursor.MoveOperation.End,
+            QTextCursor.MoveMode.MoveAnchor
+        )
+        text_cursor.select(QTextCursor.SelectionType.LineUnderCursor)
         text_cursor.removeSelectedText()
         text_cursor.deletePreviousChar()
         editor.setTextCursor(text_cursor)
@@ -455,21 +487,33 @@ class TextHelper(object):
             start = 0
         text_cursor = self._move_cursor_to(start)
         if end > start:  # Going down
-            text_cursor.movePosition(text_cursor.Down,
-                                     text_cursor.KeepAnchor, end - start)
-            text_cursor.movePosition(text_cursor.EndOfLine,
-                                     text_cursor.KeepAnchor)
+            text_cursor.movePosition(
+                QTextCursor.MoveOperation.Down,
+                QTextCursor.MoveMode.KeepAnchor,
+                end - start
+            )
+            text_cursor.movePosition(
+                QTextCursor.MoveOperation.EndOfLine,
+                QTextCursor.MoveMode.KeepAnchor
+            )
         elif end < start:  # going up
             # don't miss end of line !
-            text_cursor.movePosition(text_cursor.EndOfLine,
-                                     text_cursor.MoveAnchor)
-            text_cursor.movePosition(text_cursor.Up,
-                                     text_cursor.KeepAnchor, start - end)
-            text_cursor.movePosition(text_cursor.StartOfLine,
-                                     text_cursor.KeepAnchor)
+            text_cursor.movePosition(QTextCursor.MoveOperation.EndOfLine,
+                                     QTextCursor.MoveMode.MoveAnchor)
+            text_cursor.movePosition(
+                QTextCursor.MoveOperation.Up,
+                QTextCursor.MoveMode.KeepAnchor,
+                start - end
+            )
+            text_cursor.movePosition(
+                QTextCursor.MoveOperation.StartOfLine,
+                QTextCursor.MoveMode.KeepAnchor
+            )
         else:
-            text_cursor.movePosition(text_cursor.EndOfLine,
-                                     text_cursor.KeepAnchor)
+            text_cursor.movePosition(
+                QTextCursor.MoveOperation.EndOfLine,
+                QTextCursor.MoveMode.KeepAnchor
+            )
         if apply_selection:
             editor.setTextCursor(text_cursor)
         return text_cursor
@@ -513,7 +557,7 @@ class TextHelper(object):
         Marks the whole document as dirty to force a full refresh. **SLOW**
         """
         text_cursor = self._editor.textCursor()
-        text_cursor.select(text_cursor.Document)
+        text_cursor.select(QTextCursor.SelectionType.Document)
         self._editor.document().markContentsDirty(text_cursor.selectionStart(),
                                                   text_cursor.selectionEnd())
 
@@ -533,7 +577,7 @@ class TextHelper(object):
         text_cursor.insertText(text)
         if keep_position:
             text_cursor.setPosition(s)
-            text_cursor.setPosition(e, text_cursor.KeepAnchor)
+            text_cursor.setPosition(e, QTextCursor.MoveMode.KeepAnchor)
         self._editor.setTextCursor(text_cursor)
 
     def search_text(self, text_cursor, search_txt, search_flags):
@@ -602,7 +646,7 @@ class TextHelper(object):
                     if r.start <= pos < (r.start + r.length):
                         for fmt_type in formats:
                             is_user_obj = (r.format.objectType() ==
-                                           r.format.UserObject)
+                                           QTextFormat.UserObject)
                             if (ref_formats[fmt_type] == r.format and
                                     is_user_obj):
                                 return True
@@ -772,3 +816,46 @@ def get_file_language(filename, text=None):
             else:
                 break
     return language
+
+
+def get_default_file_content(template_path, text=None):
+    """
+    Get default file content and enconding parsing a template/using given text.
+    """
+    try:
+        if text is None:
+            default_content = True
+            text, enc = encoding.read(template_path)
+            enc_match = re.search(
+                r'-*- coding: ?([a-z0-9A-Z\-]*) -*-', text
+            )
+            if enc_match:
+                enc = enc_match.group(1)
+
+            # Initialize template variables
+            # Windows
+            username = encoding.to_unicode_from_fs(
+                os.environ.get('USERNAME', '')
+            )
+            # Linux, Mac OS X
+            if not username:
+                username = encoding.to_unicode_from_fs(
+                    os.environ.get('USER', '-')
+                )
+            VARS = {
+                'date': time.ctime(),
+                'username': username,
+            }
+            try:
+                text = text % VARS
+            except Exception:
+                pass
+        else:
+            default_content = False
+            enc = encoding.read(template_path)[1]
+    except (IOError, OSError):
+        text = ''
+        enc = 'utf-8'
+        default_content = True
+
+    return text, enc, default_content

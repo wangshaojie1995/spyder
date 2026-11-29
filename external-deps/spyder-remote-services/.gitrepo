@@ -4,9 +4,9 @@
 ; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
 ;
 [subrepo]
-	remote = https://github.com/spyder-ide/spyder-remote-services
+	remote = https://github.com/spyder-ide/spyder-remote-services.git
 	branch = main
-	commit = 2b8dcf2aa3da5764136ee842724086aced71cba7
-	parent = 9c058adfa8ef3ed13cf31bc30b8400a36c819491
+	commit = fcc3907f288747bd69aac91683de862d5113f21a
+	parent = a360c793b3d98a8c981466768b7fe8ae3825d20a
 	method = merge
 	cmdver = 0.4.9

@@ -12,6 +12,7 @@ Spyder shell for Jupyter kernels.
 
 # Standard library imports
 import bdb
+import itertools
 import logging
 import os
 import re
@@ -19,6 +20,7 @@ import signal
 import sys
 import traceback
 from _thread import interrupt_main
+from typing import List
 
 # Third-party imports
 from ipykernel.zmqshell import ZMQInteractiveShell
@@ -28,7 +30,7 @@ from spyder_kernels.customize.namespace_manager import NamespaceManager
 from spyder_kernels.customize.spyderpdb import SpyderPdb
 from spyder_kernels.customize.code_runner import SpyderCodeRunner
 from spyder_kernels.comms.commbase import stacksummary_to_json
-from spyder_kernels.comms.decorators import comm_handler
+from spyder_kernels.comms.decorators import comm_handler, kernel_config
 from spyder_kernels.utils.mpl import automatic_backend
 
 
@@ -54,10 +56,15 @@ class SpyderShell(ZMQInteractiveShell):
         self.special = None
         self._pdb_conf = {}
         super(SpyderShell, self).__init__(*args, **kwargs)
+
         self._allow_kbdint = False
         self.register_debugger_sigint()
         self.update_gui_frontend = False
         self._spyder_theme = 'dark'
+
+        self.umr_enabled: bool = True
+        self.umr_verbose: bool = True
+        self.umr_namelist: list[str] = []
 
         # Substrings of the directory where Spyder-kernels is installed
         self._package_locations = [
@@ -70,6 +77,24 @@ class SpyderShell(ZMQInteractiveShell):
 
         # register post_execute
         self.events.register('post_execute', self.do_post_execute)
+
+        # Disable Python package managers because they don't work reliably for
+        # us when called from the kernel.
+        self._disabled_pkg_managers = [
+            "conda",
+            "mamba",
+            "micromamba",
+            "pip",
+            "pixi",
+            "uv",
+        ]
+        self._disable_pkg_managers_msg = (
+            "\\nInstalling packages through the IPython console doesn't work "
+            "reliably in Spyder. Please use a system terminal to do that, "
+            "i.e. cmd.exe on Windows, Terminal on macOS or xterm on "
+            "Linux."
+        )
+        self.input_transformers_cleanup.append(self._do_input_cleanup)
 
     def init_magics(self):
         """Init magics"""
@@ -97,9 +122,11 @@ class SpyderShell(ZMQInteractiveShell):
             for line in stb:
                 if (
                     # Verbose mode
-                    re.match(r"File (.*)", line)
+                    re.match(r"File (.*)", line)  # IPython 8.x
+                    or re.match(r"\x1b(.*)File (.*)", line)  # IPython 9.x
                     # Plain mode
-                    or re.match(r"\x1b\[(.*)  File (.*)", line)
+                    or re.match(r"\x1b\[(.*)  File (.*)", line)  # IPython 8.x
+                    or re.match(r"  File (.*)", line)  # IPython 9.x
                 ) and (
                     # The file line should not contain a location where
                     # Spyder-kernels is installed
@@ -116,19 +143,18 @@ class SpyderShell(ZMQInteractiveShell):
 
         super()._showtraceback(etype, evalue, spyder_stb)
 
+    # ---- For Spyder's UI theme
+    # -------------------------------------------------------------------------
     def set_spyder_theme(self, theme):
         """Set the theme for the console."""
         self._spyder_theme = theme
-        if theme == "dark":
-            # Needed to change the colors of tracebacks
-            self.run_line_magic("colors", "linux")
-        elif theme == "light":
-            self.run_line_magic("colors", "lightbg")
 
     def get_spyder_theme(self):
         """Get the theme for the console."""
         return self._spyder_theme
 
+    # ---- For Matplotlib integration
+    # -------------------------------------------------------------------------
     def enable_matplotlib(self, gui=None):
         """Enable matplotlib."""
         if gui is None or gui.lower() == "auto":
@@ -187,7 +213,23 @@ class SpyderShell(ZMQInteractiveShell):
 
         return gui, backend
 
-    # --- For Pdb namespace integration
+    # ---- For the User Module Reloader
+    # -------------------------------------------------------------------------
+    @kernel_config("umr_enabled")
+    def set_umr_enabled(self, value: bool):
+        self.umr_enabled = value
+
+    @kernel_config("umr_verbose")
+    def set_umr_verbose(self, value: bool):
+        self.umr_verbose = value
+
+    @kernel_config("umr_namelist")
+    def set_umr_namelist(self, value: list[str]):
+        self.umr_namelist = value
+
+    # ---- For Pdb integration
+    # -------------------------------------------------------------------------
+    @kernel_config("pdb")
     def set_pdb_configuration(self, pdb_conf):
         """
         Set Pdb configuration.
@@ -272,7 +314,10 @@ class SpyderShell(ZMQInteractiveShell):
         for session in self._namespace_stack[::-1]:
             if isinstance(session, SpyderPdb) and session.curframe is not None:
                 if frame is None or frame == session.curframe:
-                    return session.curframe_locals
+                    if sys.version_info[:2] <= (3, 12):
+                        return session.curframe_locals
+                    else:
+                        return session.curframe.f_locals
             elif frame is None and isinstance(session, NamespaceManager):
                 return session.ns_locals
 
@@ -456,3 +501,23 @@ class SpyderShell(ZMQInteractiveShell):
         sys.__stderr__.flush()
         sys.__stdout__.flush()
         self.kernel.publish_state()
+
+    def _do_input_cleanup(self, lines: List[str]):
+        """
+        Input transformations before the code is made valid Python by IPython.
+        """
+        for line in lines:
+            # Disable magics and commands to call Python package managers from
+            # the kernel because they don't work reliably.
+            # Fixes spyder-ide/spyder#21894
+            if any(
+                [
+                    line.startswith(f"{prefix}{command}")
+                    for prefix, command in itertools.product(
+                        ["%", "!"], self._disabled_pkg_managers
+                    )
+                ]
+            ):
+                return [f'print("{self._disable_pkg_managers_msg}")']
+
+        return lines

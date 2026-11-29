@@ -19,19 +19,18 @@ import sys
 from unittest.mock import MagicMock
 
 # Third party imports
-import pytest
 from flaky import flaky
+import pytest
+from qtpy import PYSIDE6
 
 # Local imports
 from spyder.app.cli_options import get_options
 from spyder.config.manager import CONF
-import spyder.plugins.base
 from spyder.plugins.preferences.tests.conftest import MainWindowMock
-from spyder.plugins.projects.api import BaseProjectType
+from spyder.plugins.projects.api import BaseProjectType, EmptyProject
 from spyder.plugins.projects.plugin import Projects
 from spyder.plugins.projects.widgets.main_widget import QMessageBox
 from spyder.plugins.projects.widgets.projectdialog import ProjectDialog
-from spyder.py3compat import to_text_string
 
 
 # =============================================================================
@@ -90,11 +89,8 @@ def projects(qtbot, mocker, request, tmpdir):
     # This can only be done at this point
     projects._main = main_window
 
-    # Patching necessary to test visible_if_project_open
-    projects.shortcut = None
-    mocker.patch.object(spyder.plugins.base.SpyderDockWidget,
-                        'install_tab_event_filter')
     yield projects
+
     projects.get_container().close()
     projects.on_close()
 
@@ -125,7 +121,7 @@ def create_projects(projects, mocker):
 def test_open_project(projects, tmpdir, test_directory):
     """Test that we can create a project in a given directory."""
     # Create the directory
-    path = to_text_string(tmpdir.mkdir(test_directory))
+    path = str(tmpdir.mkdir(test_directory))
 
     # Open project in path
     projects.open_project(path=path)
@@ -141,7 +137,7 @@ def test_open_project(projects, tmpdir, test_directory):
 def test_delete_project(projects, tmpdir, mocker, test_directory):
     """Test that we can delete a project."""
     # Create the directory
-    path = to_text_string(tmpdir.mkdir(test_directory))
+    path = str(tmpdir.mkdir(test_directory))
 
     # Open project in path
     projects.open_project(path=path)
@@ -161,7 +157,7 @@ def test_close_project_sets_visible_config(projects, tmpdir, value):
     visible_if_project_open is set to the correct value."""
     # Set config to opposite value so that we can check that it's set correctly
     projects.set_conf('visible_if_project_open', not value)
-    projects.open_project(path=to_text_string(tmpdir))
+    projects.open_project(path=str(tmpdir))
     if value:
         projects._show_main_widget()
     else:
@@ -180,7 +176,7 @@ def test_on_close_sets_visible_config(projects, tmpdir, value):
     # No project is open so config option should remain unchanged
     assert projects.get_conf('visible_if_project_open') == (not value)
 
-    projects.open_project(path=to_text_string(tmpdir))
+    projects.open_project(path=str(tmpdir))
     if value:
         projects._show_main_widget()
     else:
@@ -194,7 +190,7 @@ def test_open_project_uses_visible_config(projects, tmpdir, value):
     """Test that when a project is opened, the project explorer is only opened
     if the config option visible_if_project_open is set."""
     projects.set_conf('visible_if_project_open', value)
-    projects.open_project(path=to_text_string(tmpdir))
+    projects.open_project(path=str(tmpdir))
     assert projects.get_widget().isVisible() == value
 
 
@@ -204,7 +200,7 @@ def test_switch_to_plugin(projects, tmpdir, value):
     opened, regardless of the config option visible_if_project_open.
     Regression test for spyder-ide/spyder#12491."""
     projects.set_conf('visible_if_project_open', value)
-    projects.open_project(path=to_text_string(tmpdir))
+    projects.open_project(path=str(tmpdir))
     projects.switch_to_plugin()
     assert projects.get_widget().isVisible()
 
@@ -218,7 +214,7 @@ def test_set_get_project_filenames_when_closing_no_files(create_projects,
 
     Regression test for spyder-ide/spyder#10045.
     """
-    path = to_text_string(tmpdir.mkdir('project1'))
+    path = str(tmpdir.mkdir('project1'))
     # Create paths but no actual files
     opened_files = [os.path.join(path, file)
                     for file in ['file1', 'file2', 'file3']]
@@ -246,14 +242,14 @@ def test_set_get_project_filenames_when_closing(create_projects, tmpdir):
     """
     # Setup tmp dir and files
     dir_object = tmpdir.mkdir('project1')
-    path = to_text_string(dir_object)
+    path = str(dir_object)
 
     # Needed to actually create the files
     opened_files = []
     for file in ['file1', 'file2', 'file3']:
         file_object = dir_object.join(file)
         file_object.write(file)
-        opened_files.append(to_text_string(file_object))
+        opened_files.append(str(file_object))
 
     # Create the projects plugin.
     projects = create_projects(path, opened_files)
@@ -273,15 +269,15 @@ def test_set_get_project_filenames_when_switching(create_projects, tmpdir):
     Updated for spyder-ide/spyder#10045.
     """
     dir_object1 = tmpdir.mkdir('project1')
-    path1 = to_text_string(dir_object1)
-    path2 = to_text_string(tmpdir.mkdir('project2'))
+    path1 = str(dir_object1)
+    path2 = str(tmpdir.mkdir('project2'))
 
     # Needed to actually create the files
     opened_files = []
     for file in ['file1', 'file2', 'file3']:
         file_object = dir_object1.join(file)
         file_object.write(file)
-        opened_files.append(to_text_string(file_object))
+        opened_files.append(str(file_object))
 
     # Create the projects plugin.
     projects = create_projects(path1, opened_files)
@@ -305,9 +301,9 @@ def test_recent_projects_menu_action(projects, tmpdir):
     Regression test for spyder-ide/spyder#8450.
     """
     # Create the directories.
-    path0 = to_text_string(tmpdir.mkdir('project0'))
-    path1 = to_text_string(tmpdir.mkdir('project1'))
-    path2 = to_text_string(tmpdir.mkdir('project2'))
+    path0 = str(tmpdir.mkdir('project0'))
+    path1 = str(tmpdir.mkdir('project1'))
+    path2 = str(tmpdir.mkdir('project2'))
 
     # Open projects in path0, path1, and path2.
     projects.open_project(path=path0)
@@ -338,8 +334,8 @@ def test_project_explorer_tree_root(projects, tmpdir, qtbot):
     qtbot.addWidget(projects.get_widget())
     projects._show_main_widget()
 
-    ppath1 = to_text_string(tmpdir.mkdir(u'測試'))
-    ppath2 = to_text_string(tmpdir.mkdir(u'ïèô éàñ').mkdir(u'اختبار'))
+    ppath1 = str(tmpdir.mkdir(u'測試'))
+    ppath2 = str(tmpdir.mkdir(u'ïèô éàñ').mkdir(u'اختبار'))
     if os.name == 'nt':
         # For an explanation of why this part is necessary to make this test
         # pass for Python2 in Windows, see spyder-ide/spyder#8528.
@@ -367,6 +363,7 @@ def test_project_explorer_tree_root(projects, tmpdir, qtbot):
 
 
 @flaky(max_runs=5)
+@pytest.mark.skipif(PYSIDE6, reason="Segfaults with PySide6")
 def test_filesystem_notifications(qtbot, projects, tmpdir):
     """
     Test that filesystem notifications are emitted when creating,
@@ -479,8 +476,8 @@ def test_loaded_and_closed_signals(create_projects, tmpdir, mocker, qtbot):
     projects.
     """
     dir_object1 = tmpdir.mkdir('project1')
-    path1 = to_text_string(dir_object1)
-    path2 = to_text_string(tmpdir.mkdir('project2'))
+    path1 = str(dir_object1)
+    path2 = str(tmpdir.mkdir('project2'))
 
     mocker.patch.object(ProjectDialog, "exec_", return_value=True)
 
@@ -489,7 +486,7 @@ def test_loaded_and_closed_signals(create_projects, tmpdir, mocker, qtbot):
     for file in ['file1', 'file2', 'file3']:
         file_object = dir_object1.join(file)
         file_object.write(file)
-        opened_files.append(to_text_string(file_object))
+        opened_files.append(str(file_object))
 
     # Create the projects plugin.
     projects = create_projects(path1, opened_files)
@@ -576,6 +573,110 @@ def test_recreate_project_config(projects, tmpdir):
         new_file_contents = f.readlines()
 
     assert file_contents == new_file_contents
+
+
+@pytest.mark.parametrize(
+    "global_option, project_option, expected",
+    [
+        (True, None, True),
+        (False, None, False),
+        (True, False, False),
+        (False, True, True),
+    ],
+)
+def test_watcher_options(
+    projects, tmp_path, global_option, project_option, expected
+):
+    """
+    Test that the project's watcher options take precedence over Spyder's.
+    """
+    project_root = tmp_path / 'project0'
+    project_root.mkdir()
+    project = EmptyProject(str(project_root))
+    project.set_option('folders_to_ignore', ['vendor'])
+    if project_option is not None:
+        project.set_option('follow_gitignore', project_option)
+
+    projects.set_conf('follow_gitignore', global_option)
+    try:
+        projects.open_project(path=str(project_root))
+        scandir_filter = projects.get_widget().watcher.scandir_filter
+        assert scandir_filter.follow_gitignore == expected
+        assert 'vendor' in scandir_filter.folders_to_ignore
+    finally:
+        projects.set_conf('follow_gitignore', True)
+
+
+def test_watcher_filter_reuse(projects, tmp_path):
+    """
+    Test that the watcher keeps its filter when reopening the project and
+    replaces it when Spyder's option changes, unless the project overrides it.
+    """
+    project_root = tmp_path / 'project0'
+    project_root.mkdir()
+    path = str(project_root)
+    projects.set_conf('follow_gitignore', True)
+    projects.open_project(path=path)
+    watcher = projects.get_widget().watcher
+    scandir_filter = watcher.scandir_filter
+
+    projects.open_project(path=path)
+    assert watcher.scandir_filter is scandir_filter
+
+    try:
+        projects.set_conf('follow_gitignore', False)
+        assert not watcher.scandir_filter.follow_gitignore
+        assert watcher.observer is not None
+        assert watcher.observer.is_alive()
+
+        projects.get_active_project().set_option('follow_gitignore', False)
+        projects.open_project(path=path)
+        scandir_filter = watcher.scandir_filter
+        projects.set_conf('follow_gitignore', True)
+        assert watcher.scandir_filter is scandir_filter
+    finally:
+        projects.set_conf('follow_gitignore', True)
+
+
+def test_watcher_ignored_files(projects, tmp_path, qtbot):
+    """
+    Test that the watcher emits no events for gitignored files and for the
+    folders the project adds to the ignored ones.
+    """
+    project_root = tmp_path / 'project0'
+    project_root.mkdir()
+    gitignored = project_root / 'gitignored'
+    gitignored.mkdir()
+    vendor = project_root / 'vendor'
+    vendor.mkdir()
+    (project_root / '.gitignore').write_text('gitignored/\n')
+    project = EmptyProject(str(project_root))
+    project.set_option('folders_to_ignore', ['vendor'])
+
+    projects.open_project(path=str(project_root))
+    fs_handler = projects.get_widget().watcher.event_handler
+    created = []
+    fs_handler.sig_file_created.connect(
+        lambda path, is_dir: created.append(path)
+    )
+
+    gitignored_file = str(gitignored / 'a.py')
+    vendor_file = str(vendor / 'b.py')
+    tracked_file = str(project_root / 'c.py')
+    with qtbot.waitSignal(
+        fs_handler.sig_file_created,
+        check_params_cb=lambda path, is_dir: path == tracked_file,
+        timeout=30000,
+    ):
+        for file in [gitignored_file, vendor_file, tracked_file]:
+            with open(file, 'w'):
+                pass
+
+    # Give the watcher another poll to report the other files
+    qtbot.wait(2500)
+
+    assert gitignored_file not in created
+    assert vendor_file not in created
 
 
 if __name__ == "__main__":

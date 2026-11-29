@@ -55,6 +55,7 @@ class IPythonConsoleWidgetActions:
     ConnectToKernel = 'connect to kernel'
     Interrupt = 'interrupt kernel'
     Restart = 'Restart kernel'
+    Reconnect = 'reconnect kernel'
     ResetNamespace = 'reset namespace'
     ShowEnvironmentVariables = 'Show environment variables'
     ShowSystemPath = 'show system path'
@@ -89,12 +90,14 @@ class IPythonConsoleWidgetTabsContextMenuSections:
 
 class ClientContextMenuSections:
     Edit = 'edit'
+    Navigation = 'navigation'
     Inspect = 'inspect'
     Array = 'array'
     Export = 'export'
     Clear = 'clear'
     Image = 'image'
     SVG = 'svg'
+    Quit = 'exit'
 
 
 class ClientContextMenuActions:
@@ -104,6 +107,10 @@ class ClientContextMenuActions:
     CopyRaw = 'copy_raw'
     Paste = 'paste'
     SelectAll = 'select_all'
+
+    # Navigation section
+    MoveToPreviousPrompt = 'go to previous prompt'
+    MoveToNextPrompt = 'go to next prompt'
 
     # Inspect section
     InspectObject = 'Inspect current object'
@@ -128,8 +135,20 @@ class ClientContextMenuActions:
     CopySvg = 'copy_svg'
     SaveSvg = 'save_svg'
 
+    # Quit section
+    Quit = 'exit'
+
 
 class IPythonConsoleWidgetCornerWidgets:
-    ResetButton = "reset_button"
+    ClearButton = "clear_button"
     InterruptButton = "interrupt_button"
     TimeElapsedLabel = "time_elapsed_label"
+    ReconnectButton = "reconnect_button"
+
+class RemoteConsolesMenus:
+    RemoteConsoles = "remote_consoles_menu"
+
+
+class RemoteConsolesMenuSections:
+    ManagerSection = "manager_section"
+    ConsolesSection = "consoles_section"

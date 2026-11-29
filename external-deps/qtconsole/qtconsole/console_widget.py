@@ -488,6 +488,26 @@ class ConsoleWidget(MetaQObjectHasTraits('NewBase', (LoggingConfigurable, superQ
                 pos = event.globalPos()
             QtWidgets.QToolTip.showText(pos, anchor)
 
+        elif (
+            etype == QtCore.QEvent.Wheel
+            and self._control_key_down(event.modifiers())
+        ):
+            if sys.platform != 'darwin':
+                if hasattr(event, 'angleDelta'):
+                    if event.angleDelta().y() < 0:
+                        self._decrease_font_size()
+                    elif event.angleDelta().y() > 0:
+                        self._increase_font_size()
+                elif hasattr(event, 'delta'):
+                    if event.delta() < 0:
+                        self._decrease_font_size()
+                    elif event.delta() > 0:
+                        self._increase_font_size()
+
+            # This is necessary to prevent that the mouse wheel event also
+            # scrolls up and down in this case.
+            return True
+
         return super().eventFilter(obj, event)
 
     #---------------------------------------------------------------------------
@@ -568,6 +588,7 @@ class ConsoleWidget(MetaQObjectHasTraits('NewBase', (LoggingConfigurable, superQ
         keep_input : bool, optional (default True)
             If set, restores the old input buffer if a new prompt is written.
         """
+        self._set_cursor_visible(True)
         if self._executing:
             self._control.clear()
         else:
@@ -2237,6 +2258,8 @@ class ConsoleWidget(MetaQObjectHasTraits('NewBase', (LoggingConfigurable, superQ
                                 QtGui.QTextCursor.MoveAnchor,
                             )
                             cursor.insertText("\n")
+                    elif act.action == 'cursor-visibility':
+                        self._set_cursor_visible(act.visible)
 
                 # simulate replacement mode
                 if substring is not None:
@@ -2638,3 +2661,6 @@ class ConsoleWidget(MetaQObjectHasTraits('NewBase', (LoggingConfigurable, superQ
         """
         menu = self._context_menu_make(pos)
         menu.exec_(self._control.mapToGlobal(pos))
+
+    def _set_cursor_visible(self, visible):
+        self._control.setCursorWidth(1 if visible else 0)

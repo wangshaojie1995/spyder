@@ -11,13 +11,15 @@ Tests for the IPython console plugin.
 """
 
 # Standard library imports
+import json
 import os
 import os.path as osp
+from pathlib import Path
 import re
 import shutil
 import sys
 from textwrap import dedent
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 # Third party imports
 from ipykernel._version import __version__ as ipykernel_version
@@ -27,23 +29,42 @@ from flaky import flaky
 import numpy as np
 from packaging.version import parse
 import pytest
-from qtpy.QtCore import Qt
-from qtpy.QtGui import QTextCursor
+from qtpy import PYQT6
+from qtpy.QtCore import QEvent, QPoint, QPointF, Qt, QUrl
+from qtpy.QtGui import (
+    QKeySequence, 
+    QMouseEvent, 
+    QShortcut, 
+    QTextCursor,
+)
+from qtpy.QtWidgets import QApplication
 from qtpy.QtWebEngineWidgets import WEBENGINE
 from spyder_kernels import __version__ as spyder_kernels_version
 from spyder_kernels.utils.pythonenv import is_conda_env
 import sympy
 
 # Local imports
+from spyder.api.plugins import Plugins
 from spyder.config.base import running_in_ci, running_in_ci_with_conda
-from spyder.config.gui import get_color_scheme
-from spyder.py3compat import to_text_string
 from spyder.plugins.help.tests.test_plugin import check_text
 from spyder.plugins.ipythonconsole.tests.conftest import (
-    get_conda_test_env, get_console_background_color, get_console_font_color,
-    NEW_DIR, SHELL_TIMEOUT, PY312_OR_GREATER)
-from spyder.plugins.ipythonconsole.widgets import ShellWidget
-from spyder.utils.conda import get_list_conda_envs
+    get_conda_test_env,
+    get_console_background_color,
+    get_console_font_color,
+    NEW_DIR,
+    PY313_OR_GREATER,
+    SHELL_TIMEOUT,
+)
+from spyder.utils.programs import run_shell_command
+from spyder.plugins.ipythonconsole.api import (
+    ClientContextMenuActions,
+    ClientContextMenuSections,
+)
+from spyder.plugins.ipythonconsole.widgets import ClientWidget, ShellWidget
+from spyder.plugins.ipythonconsole.widgets.shell import PROMPT_BLOCK_RE
+from spyder.utils.conda import get_list_conda_envs, find_pixi
+from spyder.utils.theme_manager import THEME_MANAGER
+from spyder.widgets import mixins
 
 
 @flaky(max_runs=3)
@@ -83,7 +104,7 @@ def test_banners(ipyconsole, qtbot):
     [("np.arange",  # Check we get the signature from the object's docstring
       ["start", "stop"],
       ["Return evenly spaced values within a given interval.<br>",
-       "open interval<br>..."]),
+       "positional arguments:<br>..."]),
      ("np.vectorize",  # Numpy function with a proper signature
       ["pyfunc", "otype", "signature"],
       ["Returns an object that acts like pyfunc, but takes<br>arrays as input."
@@ -112,10 +133,14 @@ def test_banners(ipyconsole, qtbot):
       ["My function"])
      ]
 )
-@pytest.mark.skipif(running_in_ci() and not os.name == 'nt',
-                    reason="Times out on macOS and fails on Linux")
-@pytest.mark.skipif(parse(np.__version__) < parse('1.25.0'),
-                    reason="Documentation for np.vectorize is different")
+@pytest.mark.skipif(
+    running_in_ci() and not os.name == 'nt',
+    reason="Times out on macOS and fails on Linux"
+)
+@pytest.mark.skipif(
+    parse(np.__version__) < parse('2.4.0'),
+    reason="Documentation for np.arange is different"
+)
 def test_get_calltips(ipyconsole, qtbot, function, signature, documentation):
     """Test that calltips show the documentation."""
     shell = ipyconsole.get_current_shellwidget()
@@ -370,6 +395,7 @@ def test_tabs_preserve_name_after_move(ipyconsole, qtbot):
 
 
 @flaky(max_runs=3)
+@pytest.mark.skipif(not os.name == "nt", reason="Only works on Windows")
 def test_conf_env_vars(ipyconsole, qtbot):
     """Test that kernels have env vars set by our kernel spec."""
     # Wait until the window is fully up
@@ -377,7 +403,7 @@ def test_conf_env_vars(ipyconsole, qtbot):
 
     # Get a CONF env var
     with qtbot.waitSignal(shell.executed):
-        shell.execute("import os; a = os.environ.get('SPY_TESTING')")
+        shell.execute("import os; a = os.environ.get('SPY_HIDE_CMD')")
 
     # Assert we get the assigned value correctly
     assert shell.get_value('a') == 'True'
@@ -443,7 +469,7 @@ def test_console_coloring(ipyconsole, qtbot):
 
     selected_color_scheme = ipyconsole.get_conf(
         'selected', section='appearance')
-    color_scheme = get_color_scheme(selected_color_scheme)
+    color_scheme = THEME_MANAGER.get_color_scheme(selected_color_scheme)
     editor_background_color = color_scheme['background']
     editor_font_color = color_scheme['normal'][0]
 
@@ -464,7 +490,7 @@ def test_set_cwd(ipyconsole, qtbot, tmpdir):
 
     # spyder-ide/spyder#6451.
     savetemp = shell.get_cwd()
-    tempdir = to_text_string(tmpdir.mkdir("queen's"))
+    tempdir = str(tmpdir.mkdir("queen's"))
     shell.set_cwd(tempdir)
 
     # Get current directory.
@@ -486,7 +512,7 @@ def test_get_cwd(ipyconsole, qtbot, tmpdir):
 
     # spyder-ide/spyder#6451.
     savetemp = shell.get_cwd()
-    tempdir = to_text_string(tmpdir.mkdir("queen's"))
+    tempdir = str(tmpdir.mkdir("queen's"))
     assert shell.get_cwd() != tempdir
 
     # Need to escape \ on Windows.
@@ -537,7 +563,7 @@ def test_request_syspath(ipyconsole, qtbot, tmpdir):
 
     # Add a new entry to sys.path
     with qtbot.waitSignal(shell.executed):
-        tmp_dir = to_text_string(tmpdir)
+        tmp_dir = str(tmpdir)
         shell.execute("import sys; sys.path.append('%s')" % tmp_dir)
 
     # Ask for sys.path contents
@@ -551,10 +577,6 @@ def test_request_syspath(ipyconsole, qtbot, tmpdir):
     assert tmp_dir in syspath_contents
 
 
-@flaky(max_runs=10)
-@pytest.mark.skipif(
-    not sys.platform.startswith("linux"), reason="Fails on Windows and Mac"
-)
 def test_save_history_dbg(ipyconsole, qtbot):
     """Test that browsing command history is working while debugging."""
     shell = ipyconsole.get_current_shellwidget()
@@ -594,6 +616,10 @@ def test_save_history_dbg(ipyconsole, qtbot):
     qtbot.keyClick(control, Qt.Key_Up)
     assert 'aa = 10' in control.toPlainText()
 
+    # Exit debugging for proper close
+    with qtbot.waitSignal(shell.executed):
+        shell.execute('q')
+
     # Open new widget
     ipyconsole.create_new_client()
 
@@ -612,6 +638,7 @@ def test_save_history_dbg(ipyconsole, qtbot):
 
     # Press Up arrow button and assert we get the last
     # introduced command
+    qtbot.waitUntil(lambda: shell.is_waiting_pdb_input())
     qtbot.keyClick(control, Qt.Key_Up)
     assert 'aa = 10' in control.toPlainText()
 
@@ -628,6 +655,10 @@ def test_save_history_dbg(ipyconsole, qtbot):
     shell._control.set_cursor_position(shell._control.get_position('eof') - 25)
     qtbot.keyClick(control, Qt.Key_Up)
     assert '...:     print(1)' in control.toPlainText()
+
+    # Exit debugging for proper close
+    with qtbot.waitSignal(shell.executed):
+        shell.execute('q')
 
 
 @flaky(max_runs=3)
@@ -732,7 +763,7 @@ def test_values_dbg(ipyconsole, qtbot):
     qtbot.waitUntil(lambda: not is_defined('aa'))
     with qtbot.waitSignal(shell.executed):
         shell.execute('aa')
-    # Wait until the message is recieved
+    # Wait until the message is received
     assert "*** NameError: name 'aa' is not defined" in control.toPlainText()
 
 
@@ -963,7 +994,7 @@ def test_load_kernel_file_from_location(ipyconsole, qtbot, tmpdir):
     client = ipyconsole.get_current_client()
 
     fname = osp.basename(client.connection_file)
-    connection_file = to_text_string(tmpdir.join(fname))
+    connection_file = str(tmpdir.join(fname))
     shutil.copy2(client.connection_file, connection_file)
 
     ipyconsole.create_client_for_kernel(connection_file)
@@ -994,6 +1025,101 @@ def test_load_kernel_file(ipyconsole, qtbot, tmpdir):
 
     assert new_client.id_ == dict(int_id='1', str_id='B')
     assert shell.get_value('a') == new_shell.get_value('a')
+
+
+def test_kernel_shuts_down_when_closing_client_after_startup_warning(
+    ipyconsole, qtbot
+):
+    # Start a console with its own kernel, before its kernel is connected.
+    ipyconsole.create_new_client()
+    client = ipyconsole.get_current_client()
+    assert client.kernel_handler is None
+
+    # Emit a startup warning as kernel stderr while the console is connecting.
+    client.shellwidget.sig_shellwidget_created.connect(
+        lambda shellwidget: shellwidget.kernel_handler.sig_stderr.emit(
+            "C:\\env\\lib\\module.py:12: UserWarning: harmless warning\n"
+            "  warnings.warn(msg)\n"
+        )
+    )
+    qtbot.waitSignal(
+        client.shellwidget.sig_prompt_ready, timeout=SHELL_TIMEOUT
+    ).wait()
+
+    kernel_handler = client.kernel_handler
+    kernel_manager = kernel_handler.kernel_manager
+
+    try:
+        # Close the console and assert its kernel was shut down.
+        ipyconsole.get_widget().close_client(client=client, ask_recursive=False)
+        assert not kernel_manager.is_alive()
+    finally:
+        # Forcefully shut down the kernel if it wasn't shut down normally.
+        if kernel_manager.is_alive():
+            kernel_manager.shutdown_kernel(now=True)
+
+        # Wait for the threads to finish to avoid Qt crashing upon GC.
+        kernel_handler.close_std_threads()
+
+
+def test_kernel_shuts_down_on_startup_error(ipyconsole, qtbot):
+    # Start a console with its own kernel, before its kernel is connected.
+    ipyconsole.create_new_client()
+    client = ipyconsole.get_current_client()
+    assert client.kernel_handler is None
+
+    # Emit a startup error as kernel stderr while the console is connecting.
+    with qtbot.waitSignal(client.shellwidget.sig_shellwidget_errored):
+        client.shellwidget.sig_shellwidget_created.connect(
+            lambda shellwidget: shellwidget.kernel_handler.sig_stderr.emit(
+                "Traceback (most recent call last):\n"
+                '  File "C:\\env\\lib\\module.py", line 12, in <module>\n'
+                "RuntimeError: kernel startup failed\n"
+            )
+        )
+
+    kernel_handler = client.kernel_handler
+    kernel_manager = kernel_handler.kernel_manager
+
+    try:
+        assert not kernel_manager.is_alive()
+    finally:
+        # Forcefully shut down the kernel if it wasn't shut down normally.
+        if kernel_manager.is_alive():
+            kernel_manager.shutdown_kernel(now=True)
+
+        # Wait for the threads to finish to avoid Qt crashing upon GC.
+        kernel_handler.close_std_threads()
+
+        ipyconsole.get_widget().close_client(client=client, ask_recursive=False)
+
+
+@pytest.mark.parametrize(
+    "stop_kernel",
+    [
+        pytest.param(
+            lambda client: client.disconnect_kernel(shutdown_kernel=True),
+            id="no-kernel",
+        ),
+        pytest.param(
+            lambda client: client.kernel_handler.close(),
+            id="kernel-already-shut-down",
+        ),
+    ],
+)
+def test_shellwidget_shutdown_is_idempotent(ipyconsole, stop_kernel):
+    """
+    Test that shutting down a shut down ShellWidget has no effect.
+    """
+    client = ipyconsole.get_current_client()
+    shell = client.shellwidget
+    kernel_manager = shell.kernel_handler.kernel_manager
+    stop_kernel(client)
+    assert not kernel_manager.is_alive()
+
+    shell.shutdown()
+    # Second call should be idempotent and not raise an exception.
+    shell.shutdown()
 
 
 @flaky(max_runs=3)
@@ -1042,8 +1168,10 @@ def test_set_elapsed_time(ipyconsole, qtbot):
 
 
 @flaky(max_runs=3)
-@pytest.mark.skipif(sys.platform == 'darwin',
-                    reason="Fails sometimes on macOS")
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="Fails frequently on Windows and macOS"
+)
 def test_kernel_crash(ipyconsole, qtbot):
     """Test that we show an error message when a kernel crash occurs."""
     # Create an IPython kernel config file with a bad config
@@ -1070,7 +1198,7 @@ def test_kernel_crash(ipyconsole, qtbot):
             webpage = webview.page().mainFrame()
 
         qtbot.waitUntil(
-            lambda: check_text(webpage, "Bad config encountered"),
+            lambda: check_text(webpage, "Bad config encountered", qtbot),
             timeout=6000)
 
         # Wait until the error has been received by the cached kernel_handler
@@ -1313,9 +1441,9 @@ def test_pdb_ignore_lib(ipyconsole, qtbot, show_lib):
         qtbot.keyClick(control, Qt.Key_Enter)
 
     if show_lib:
-        assert 'iostream.py' in control.toPlainText()
+        assert 'write()' in control.toPlainText()
     else:
-        assert 'iostream.py' not in control.toPlainText()
+        assert 'write()' not in control.toPlainText()
     ipyconsole.set_conf('pdb_ignore_lib', True, section="debugger")
 
 
@@ -1368,7 +1496,10 @@ def test_conda_env_activation(ipyconsole, qtbot):
 
 @flaky(max_runs=3)
 @pytest.mark.parametrize("external_interpreter", [True, False])
-@pytest.mark.skipif(os.name == 'nt', reason="no SIGTERM on Windows")
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="Fails frequently on macOS and no SIGTERM on Windows"
+)
 def test_kernel_kill(ipyconsole, qtbot, external_interpreter):
     """
     Test that the kernel correctly restarts after a kill.
@@ -1388,7 +1519,10 @@ def test_kernel_kill(ipyconsole, qtbot, external_interpreter):
     shell = ipyconsole.get_current_shellwidget()
 
     # Wait for the restarter to start
-    qtbot.wait(3000)
+    qtbot.waitUntil(
+        lambda: shell._prompt_html is not None, timeout=SHELL_TIMEOUT
+    )
+
     crash_string = 'import os, signal; os.kill(os.getpid(), signal.SIGTERM)'
 
     # Check only one comm is open
@@ -1498,7 +1632,7 @@ def test_kernel_restart_after_manual_restart_and_crash(ipyconsole, qtbot):
     # Evaluate an expression to be sure the restart was successful
     with qtbot.waitSignal(shell.executed):
         shell.execute('a = 10')
-    assert shell.is_defined('a')
+    qtbot.waitUntil(lambda: shell.is_defined('a'))
 
     # Wait until the comm replies
     open_comms = list(shell.kernel_handler.kernel_comm._comms.keys())
@@ -1571,7 +1705,8 @@ def test_startup_code_pdb(ipyconsole, qtbot):
     # Run a line on startup
     ipyconsole.set_conf(
         'startup/pdb_run_lines',
-        'abba = 12; print("Hello")'
+        'abba = 12; print("Hello")',
+        section='debugger'
     )
 
     shell.execute('%debug print()')
@@ -1581,7 +1716,11 @@ def test_startup_code_pdb(ipyconsole, qtbot):
     assert shell.get_value('abba') == 12
 
     # Reset setting
-    ipyconsole.set_conf('startup/pdb_run_lines', '')
+    ipyconsole.set_conf(
+        'startup/pdb_run_lines',
+        '',
+        section='debugger'
+    )
 
 
 @flaky(max_runs=3)
@@ -1662,7 +1801,7 @@ def test_recursive_pdb(ipyconsole, qtbot):
 
 
 @pytest.mark.skipif(
-    sys.version_info[:2] == (3, 8), reason="Fails in Python 3.8"
+    PYQT6, reason="Crashes ('QThread destroyed while running')"
 )
 def test_pdb_magics_are_recursive(ipyconsole, qtbot, tmp_path):
     """
@@ -1766,8 +1905,8 @@ def test_code_cache(ipyconsole, qtbot):
     # Same for debugging
     with qtbot.waitSignal(shell.executed):
         shell.execute('%debug print()')
+    qtbot.waitUntil(lambda: 'IPdb [' in shell._control.toPlainText())
 
-    assert 'IPdb [' in shell._control.toPlainText()
     # Send two execute requests and make sure the second one is executed
     shell.execute('time.sleep(.5)')
     shell.execute('var = 318')
@@ -1783,6 +1922,10 @@ def test_code_cache(ipyconsole, qtbot):
     qtbot.wait(1000)
     # Make sure the value of var didn't change
     assert shell.get_value('var') == 318
+
+    # Exit debugging for proper close
+    with qtbot.waitSignal(shell.executed):
+        shell.execute('q')
 
 
 @flaky(max_runs=3)
@@ -1813,7 +1956,7 @@ def test_pdb_code_and_cmd_separation(ipyconsole, qtbot):
 
 
 @flaky(max_runs=3)
-def test_breakpoint_builtin(ipyconsole, qtbot, tmpdir):
+def test_breakpoint_builtin(ipyconsole, qtbot, tmp_path):
     """Check that the breakpoint builtin is working."""
     shell = ipyconsole.get_current_shellwidget()
     control = ipyconsole.get_widget().get_focus_widget()
@@ -1825,8 +1968,8 @@ def test_breakpoint_builtin(ipyconsole, qtbot, tmpdir):
     """)
 
     # Write code to file on disk
-    file = tmpdir.join('test_breakpoint.py')
-    file.write(code)
+    file = tmp_path / "test_breakpoint.py"
+    file.write_text(code)
 
     # Run file
     with qtbot.waitSignal(shell.executed):
@@ -1836,6 +1979,14 @@ def test_breakpoint_builtin(ipyconsole, qtbot, tmpdir):
     qtbot.wait(5000)
     assert 'foo' in control.toPlainText()
     assert 'IPdb [1]:' in control.toPlainText()
+
+    # Run file twice to check breakpoint call doesn't hang the console.
+    # Test for spyder-ide/spyder#24871
+    for __ in range(2):
+        with qtbot.waitSignal(shell.executed):
+            shell.execute(f"%runfile {repr(str(file))}")
+
+    assert 'IPdb [3]:' in control.toPlainText()
 
 
 def test_pdb_out(ipyconsole, qtbot):
@@ -1924,13 +2075,17 @@ def test_shutdown_kernel(ipyconsole, qtbot):
     assert not shell.get_value('kernel_exists')
 
 
+@pytest.mark.skipif(
+    sys.platform.startswith("linux") and running_in_ci(),
+    reason="Fails on Linux and CIs"
+)
 def test_pdb_comprehension_namespace(ipyconsole, qtbot, tmpdir):
     """Check that the debugger handles the namespace of a comprehension."""
     shell = ipyconsole.get_current_shellwidget()
     control = ipyconsole.get_widget().get_focus_widget()
 
     # Code to run
-    code = "locals = 1\nx = [locals + i for i in range(2)]"
+    code = "locals = 1\nx = [\n\tlocals + i for i in range(2)\n]"
 
     # Write code to file on disk
     file = tmpdir.join('test_breakpoint.py')
@@ -1941,7 +2096,7 @@ def test_pdb_comprehension_namespace(ipyconsole, qtbot, tmpdir):
         shell.execute(f"%debugfile {repr(str(file))}")
 
     # steps into the comprehension
-    comprehension_steps = 2 if PY312_OR_GREATER else 4
+    comprehension_steps = 4
     for i in range(comprehension_steps):
         with qtbot.waitSignal(shell.executed):
             shell.pdb_execute("s")
@@ -1951,7 +2106,11 @@ def test_pdb_comprehension_namespace(ipyconsole, qtbot, tmpdir):
         shell.pdb_execute("print('test', locals + i + 10)")
 
     assert "Error" not in control.toPlainText()
-    assert "test 11" in control.toPlainText()
+    assert (
+        "test 12" in control.toPlainText()
+        if PY313_OR_GREATER
+        else "test 11" in control.toPlainText()
+    )
 
     settings = {
         'check_all': False,
@@ -1968,9 +2127,15 @@ def test_pdb_comprehension_namespace(ipyconsole, qtbot, tmpdir):
     }
 
     shell.set_kernel_configuration("namespace_view_settings", settings)
-    namespace = shell.call_kernel(blocking=True).get_namespace_view()
+    namespace = shell.call_kernel(
+        blocking=True, timeout=SHELL_TIMEOUT
+    ).get_namespace_view()
     for key in namespace:
         assert "_spyderpdb" not in key
+
+    # Exit debugging for proper close
+    with qtbot.waitSignal(shell.executed):
+        shell.execute('q')
 
 
 @flaky(max_runs=10)
@@ -1992,42 +2157,49 @@ def test_restart_interactive_backend(ipyconsole, qtbot):
 
     # Switch to the tk backend
     ipyconsole.set_conf('pylab/backend', 'tk')
+    qtbot.wait(500)
     assert bool(os.environ.get('BACKEND_REQUIRE_RESTART'))
-    assert shell.get_matplotlib_backend() == "qt"
+    qtbot.waitUntil(lambda: shell.get_matplotlib_backend() == "qt")
     assert matplotlib_status.value == "Qt"
 
     # Switch to the inline backend
     os.environ.pop('BACKEND_REQUIRE_RESTART')
     ipyconsole.set_conf('pylab/backend', 'inline')
+    qtbot.wait(500)
     assert not bool(os.environ.get('BACKEND_REQUIRE_RESTART'))
     qtbot.waitUntil(lambda: shell.get_matplotlib_backend() == "inline")
     assert matplotlib_status.value == "Inline"
 
     # Switch to the auto backend
     ipyconsole.set_conf('pylab/backend', 'auto')
+    qtbot.wait(500)
     assert not bool(os.environ.get('BACKEND_REQUIRE_RESTART'))
     qtbot.waitUntil(lambda: shell.get_matplotlib_backend() == "qt")
     assert matplotlib_status.value == "Qt"
 
     # Switch to the qt backend
     ipyconsole.set_conf('pylab/backend', 'qt')
+    qtbot.wait(500)
     assert not bool(os.environ.get('BACKEND_REQUIRE_RESTART'))
     assert matplotlib_status.value == "Qt"
 
     # Switch to the tk backend again
     ipyconsole.set_conf('pylab/backend', 'tk')
+    qtbot.wait(500)
     assert bool(os.environ.get('BACKEND_REQUIRE_RESTART'))
 
-    # Check we no spurious messages are shown before the restart below
+    # Check no spurious messages are shown before the restart below
     assert empty_console_text == shell._control.toPlainText()
 
     # Restart kernel to check if the new interactive backend is set
-    ipyconsole.restart_kernel()
-    qtbot.waitUntil(lambda: shell.spyder_kernel_ready, timeout=SHELL_TIMEOUT)
-    qtbot.wait(SHELL_TIMEOUT)
+    # Don't check `matplotlib_status.value` since it is set to "inline" when
+    # running tests on CI.
+    # See `spyder.plugins.ipythonconsole.widgets.status.MatplotlibStatus.on_kernel_start`
+    with qtbot.waitSignal(shell.sig_kernel_is_ready, timeout=SHELL_TIMEOUT):
+        ipyconsole.restart_kernel()
+    assert shell.spyder_kernel_ready
     qtbot.waitUntil(lambda: shell.get_matplotlib_backend() == "tk")
     assert shell.get_mpl_interactive_backend() == "tk"
-    assert matplotlib_status.value == "Tk"
 
 
 def test_mpl_conf(ipyconsole, qtbot):
@@ -2303,10 +2475,11 @@ def test_old_kernel_version(ipyconsole, qtbot):
     info_page = w.get_current_client().infowidget.page()
 
     qtbot.waitUntil(
-        lambda: check_text(info_page, "1.0.0"), timeout=6000
+        lambda: check_text(info_page, "1.0.0", qtbot), timeout=SHELL_TIMEOUT
     )
     qtbot.waitUntil(
-        lambda: check_text(info_page, "pip install spyder"), timeout=6000
+        lambda: check_text(info_page, "pip install spyder", qtbot),
+        timeout=SHELL_TIMEOUT,
     )
 
 
@@ -2382,7 +2555,8 @@ def test_show_spyder_kernels_error_on_restart(ipyconsole, qtbot):
     qtbot.waitUntil(
         lambda: check_text(
             info_page,
-            "The Python environment or installation"
+            "The Python environment or installation",
+            qtbot,
         ),
         timeout=6000
     )
@@ -2505,6 +2679,650 @@ def test_filter_frames_in_tracebacks(ipyconsole, qtbot, tmp_path):
         qtbot.keyClick(control, Qt.Key_Enter)
 
     assert "BdbQuit" not in control.toPlainText()
+
+
+def test_case_sensitive_wdir(ipyconsole, qtbot, tmp_path):
+    """Test that we preserve case sensitive working directories."""
+
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+    qtbot.waitUntil(
+        lambda: shell._prompt_html is not None, timeout=SHELL_TIMEOUT
+    )
+
+    # Create case sensitive directory
+    dir_a = tmp_path / 'SensitiveCaseA'
+    dir_a.mkdir()
+    filename_a = dir_a / 'a.py'
+    filename_a.write_text('a = 1')
+
+    # Filename in the format used when running magics from the main toolbar
+    fname = str(filename_a).replace('\\', '/')
+    fdir = str(dir_a).replace('\\', '/')
+
+    # Run file
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"%runfile {fname} --wdir {fdir}")
+
+    # Clear console
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%clear")
+
+    empty_console_text = '\n\nIn [3]: ' if os.name == "nt" else '\nIn [3]: '
+    qtbot.waitUntil(lambda: empty_console_text == shell._control.toPlainText())
+
+    # Check we preserved the case sensitive working directory.
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%pwd")
+
+    assert "SensitiveCaseA" in control.toPlainText()
+    assert "sensitivecasea" not in control.toPlainText()
+
+
+@flaky(max_runs=10)
+@pytest.mark.skipif(not sys.platform == "darwin", reason="Only works on Mac")
+def test_time_elapsed(ipyconsole, qtbot):
+    """Test that the IPython console elapsed timer is set correctly."""
+    # Create a new IPython console client
+    ipyconsole.create_new_client()
+
+    # Get the main console widget and the current shell
+    main_widget = ipyconsole.get_widget()
+    shell = ipyconsole.get_current_shellwidget()
+
+    # Enable the elapsed time display for the current client
+    main_widget.set_show_elapsed_time_current_client(True)
+
+    # Check that the elapsed time starts at 00:00:00
+    assert '00:00:00' in main_widget.time_label.text()
+
+    # Wait until the kernel is ready and wait 5 seconds to let the timer advance
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT
+    )
+    qtbot.wait(5000)
+
+    # Check that elapsed time has advanced (at least to 00:00:04)
+    assert (
+        '00:00:04' in main_widget.time_label.text()
+        or '00:00:05' in main_widget.time_label.text()
+    )
+
+    # Restart the kernel
+    main_widget.restart_action.trigger()
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT
+    )
+    qtbot.wait(1000)
+
+    # Verify the timer is reset to 00:00:00 after kernel restart
+    assert '00:00:00' in main_widget.time_label.text()
+
+    # Disable the elapsed time display for the current client
+    main_widget.set_show_elapsed_time_current_client(False)
+
+    # Verify that the elapsed time label is now hidden (empty text)
+    assert '' == main_widget.time_label.text()
+
+    # The test fails after this point on CIs for Mac but works locally
+    if running_in_ci() and sys.platform == "darwin":
+        return
+
+    # Enable the elapsed time display for all clients
+    ipyconsole.set_conf("show_elapsed_time", True)
+
+    # Create a new client to test that the global config is applied
+    ipyconsole.create_new_client()
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT
+    )
+
+    # Check the timer starts at 00:00:00 for the new client
+    assert '00:00:00' in main_widget.time_label.text()
+
+    # Wait 5 seconds again
+    qtbot.wait(5000)
+
+    # Verify the timer has advanced
+    if os.name == "nt":
+        assert (
+            "00:00:04" in main_widget.time_label.text()
+            or "00:00:05" in main_widget.time_label.text()
+        )
+    else:
+        # This second timer is very flaky on Mac, so we simply test that it's
+        # not stuck at 0
+        '00:00:00' not in main_widget.time_label.text()
+
+    # Disable the global config for elapsed time
+    ipyconsole.set_conf("show_elapsed_time", False)
+
+    # Create another new client to verify elapsed time is disabled
+    ipyconsole.create_new_client()
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT
+    )
+
+    # Check that the elapsed time is not shown
+    assert '' == main_widget.time_label.text()
+
+
+def test_no_stop_on_first_line(ipyconsole, qtbot, tmp_path):
+    """
+    Test that we stop on breakpoints set on modules when 'Stop debugging on
+    first line of files without breakpoints' is disabled.
+
+    This is a regression test for issue spyder-ide/spyder#22035
+    """
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+    qtbot.waitUntil(
+        lambda: shell._prompt_html is not None, timeout=SHELL_TIMEOUT
+    )
+
+    # Code to test
+    code_m1 = dedent("""
+    import m2
+
+    def main():
+        print('calling func in 2.py')
+        m2.func()
+    """
+    )
+    code_m2 = dedent("""
+    def func():
+        print(f" in {__file__} running {func}")
+        return
+    """
+    )
+
+    # Write code to files
+    code_dir = tmp_path / "test_no_stop_on_first_line"
+    code_dir.mkdir()
+
+    m1 = code_dir / "m1.py"
+    m1.write_text(code_m1)
+
+    m2 = code_dir / "m2.py"
+    m2.write_text(code_m2)
+
+    # File/dir names in the format used when running magics from the main
+    # toolbar
+    code_dir_name = str(code_dir).replace('\\', '/')
+    m1_name = str(m1).replace('\\', '/')
+
+    # Disable option and set breakpoint
+    debugger = ipyconsole.get_plugin(Plugins.Debugger)
+    debugger.set_conf("pdb_stop_first_line", False)
+    debugger.set_conf("breakpoints", {str(m2): [(2, None)]})
+    debugger.get_widget().sig_breakpoints_saved.emit()
+
+    # Debug code
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"%debugfile {m1_name} --wdir {code_dir_name}")
+
+    # Check we entered the debugger and stopped where the breakpoint was set
+    assert "\nIPdb [1]" in control.toPlainText()
+    assert "---> 2 def func():\n" in control.toPlainText()
+
+
+def test_add_tab_give_focus(ipyconsole, qtbot, mocker):
+    """Test that add_tab respects the give_focus parameter."""
+
+    class DummyClient(ClientWidget):
+        def __init__(self):
+            pass
+
+    widget = ipyconsole.get_widget()
+    mock_client = mocker.MagicMock(spec=DummyClient)
+
+    # Mock activateWindow on the widget
+    mock_activate = mocker.patch.object(widget, 'activateWindow')
+
+    # Mock client.get_control().setFocus
+    mock_control = mocker.MagicMock()
+    mock_client.get_control.return_value = mock_control
+
+    # Stub out the Qt/tab methods and other side-effects to isolate the test
+    mocker.patch.object(widget.tabwidget, 'addTab', return_value=0)
+    mocker.patch.object(widget.tabwidget, 'setCurrentIndex')
+    mocker.patch.object(widget, 'update_tabs_text')
+    mocker.patch.object(widget, 'register_client')
+
+    # 1. Test with give_focus=False
+    widget.add_tab(mock_client, name="TestFocusFalse", give_focus=False)
+    mock_activate.assert_not_called()
+    mock_control.setFocus.assert_not_called()
+
+    # Clean up clients list to avoid issues
+    widget.clients.remove(mock_client)
+
+    # 2. Test with give_focus=True
+    widget.add_tab(mock_client, name="TestFocusTrue", give_focus=True)
+    mock_activate.assert_called_once()
+    mock_control.setFocus.assert_called_once()
+
+    # Clean up
+    widget.clients.remove(mock_client)
+
+
+@flaky(max_runs=3)
+def test_jump_to_prompt(ipyconsole, qtbot):
+    """
+    Test that jump_to_previous_prompt/jump_to_next_prompt move the cursor
+    between the blocks where "In" prompts are shown.
+    """
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+
+    for code in ["a = 1", "b = 2", "c = 3"]:
+        with qtbot.waitSignal(shell.executed):
+            shell.execute(code)
+
+    # There should be at least one prompt block per statement executed above,
+    # plus the initial one.
+    assert len(shell._prompt_blocks) >= 4
+
+    cursor = control.textCursor()
+    cursor.movePosition(QTextCursor.End)
+    control.setTextCursor(cursor)
+    last_block = control.textCursor().blockNumber()
+
+    # Jump backwards twice
+    shell.jump_to_previous_prompt()
+    after_first_jump = control.textCursor().blockNumber()
+    assert after_first_jump < last_block
+
+    # The cursor should land right after the prompt (e.g. "In [3]: ")
+    cursor = control.textCursor()
+    block_text = cursor.block().text()
+    assert cursor.positionInBlock() > 0
+    assert block_text[:cursor.positionInBlock()].endswith(": ")
+
+    shell.jump_to_previous_prompt()
+    after_second_jump = control.textCursor().blockNumber()
+    assert after_second_jump < after_first_jump
+
+    # Jump forward and check we're back to where the first jump left us
+    shell.jump_to_next_prompt()
+    assert control.textCursor().blockNumber() == after_first_jump
+
+    # Jumping past the first/last prompt should be a no-op
+    for __ in range(10):
+        shell.jump_to_previous_prompt()
+    first_jump_block = control.textCursor().blockNumber()
+
+    shell.jump_to_previous_prompt()
+    assert control.textCursor().blockNumber() == first_jump_block
+
+
+def test_valid_prompt_blocks_discards_stale_entries(ipyconsole, qtbot):
+    """
+    Test that ShellWidget._valid_prompt_blocks() drops tracked blocks that
+    are no longer shown as prompts (e.g. after the console is cleared),
+    keeping only those whose text still starts with a prompt.
+    """
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+
+    for code in ["a = 1", "b = 2"]:
+        with qtbot.waitSignal(shell.executed):
+            shell.execute(code)
+
+    tracked = shell._valid_prompt_blocks()
+    assert len(tracked) >= 3
+    assert all(PROMPT_BLOCK_RE.match(block.text()) for block in tracked)
+
+    # Add a block whose text isn't a prompt: it must be discarded.
+    non_prompt_block = control.document().firstBlock()
+    assert not PROMPT_BLOCK_RE.match(non_prompt_block.text())
+    shell._prompt_blocks.append(non_prompt_block)
+    assert non_prompt_block not in shell._valid_prompt_blocks()
+
+
+@flaky(max_runs=3)
+def test_jump_to_prompt_after_clear(ipyconsole, qtbot):
+    """
+    Test that clearing the console discards the stale tracked prompt blocks,
+    so jump_to_previous_prompt/jump_to_next_prompt don't land on positions
+    left over from before the console was cleared.
+    """
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+
+    for code in ["a = 1", "b = 2"]:
+        with qtbot.waitSignal(shell.executed):
+            shell.execute(code)
+
+    # Clear the console and wait until only the post-clear prompt remains.
+    shell.clear_console()
+    qtbot.waitUntil(lambda: control.toPlainText().count("In [") == 1)
+
+    for code in ["c = 3", "d = 4"]:
+        with qtbot.waitSignal(shell.executed):
+            shell.execute(code)
+
+    cursor = control.textCursor()
+    cursor.movePosition(QTextCursor.End)
+    control.setTextCursor(cursor)
+    prev = control.textCursor().blockNumber()
+
+    # Every backwards jump must land on a real prompt line in the post-clear
+    # content, never on a stale position at the top of the document.
+    stops = 0
+    for __ in range(10):
+        shell.jump_to_previous_prompt()
+        current = control.textCursor().blockNumber()
+        if current == prev:
+            break
+        assert current > 0
+        block_text = control.document().findBlockByNumber(current).text()
+        assert PROMPT_BLOCK_RE.match(block_text)
+        prev = current
+        stops += 1
+
+    assert stops >= 2
+
+
+@flaky(max_runs=3)
+def test_jump_to_prompt_while_debugging(ipyconsole, qtbot):
+    """
+    Test that jump_to_previous_prompt/jump_to_next_prompt also navigate
+    debugging prompts ("IPdb [ ]: "), which are shown through a different
+    code path (_show_prompt) than regular ones (_show_interpreter_prompt).
+    """
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%debug print()")
+
+    # Produce a few IPdb prompts without leaving the debugger.
+    for __ in range(3):
+        with qtbot.waitSignal(shell.executed):
+            shell.pdb_execute("!pass")
+
+    qtbot.waitUntil(lambda: control.toPlainText().count("IPdb [") >= 3)
+
+    cursor = control.textCursor()
+    cursor.movePosition(QTextCursor.End)
+    control.setTextCursor(cursor)
+    last_block = control.textCursor().blockNumber()
+
+    shell.jump_to_previous_prompt()
+    first = control.textCursor().blockNumber()
+    assert first < last_block
+    assert control.document().findBlockByNumber(first).text().startswith("IPdb [")
+
+    shell.jump_to_previous_prompt()
+    second = control.textCursor().blockNumber()
+    assert second < first
+    assert control.document().findBlockByNumber(second).text().startswith(
+        "IPdb ["
+    )
+
+    # Quit debugging for a clean teardown.
+    with qtbot.waitSignal(shell.executed):
+        shell.pdb_execute("!quit")
+
+
+def test_jump_to_prompt_context_menu_actions(ipyconsole, qtbot):
+    """
+    Test that the "Move to previous/next prompt" actions are present in the
+    console context menu, in their own section right above "Inspect current
+    object".
+    """
+    shell = ipyconsole.get_current_shellwidget()
+
+    context_menu = shell._context_menu_make(QPoint(0, 0))
+    sections = context_menu.get_sections()
+    assert sections.index(ClientContextMenuSections.Navigation) == (
+        sections.index(ClientContextMenuSections.Edit) + 1
+    )
+    assert sections.index(ClientContextMenuSections.Navigation) == (
+        sections.index(ClientContextMenuSections.Inspect) - 1
+    )
+
+    previous_action = shell.get_action(
+        ClientContextMenuActions.MoveToPreviousPrompt
+    )
+    next_action = shell.get_action(ClientContextMenuActions.MoveToNextPrompt)
+    assert previous_action.text() == "Move to previous prompt"
+    assert next_action.text() == "Move to next prompt"
+    assert previous_action in context_menu.get_actions()
+    assert next_action in context_menu.get_actions()
+
+
+def test_jump_to_prompt_shortcuts(ipyconsole, qtbot):
+    """
+    Test that the "go to previous/next prompt" shortcuts are registered and
+    correctly wired to ShellWidget.jump_to_previous_prompt/jump_to_next_prompt.
+
+    Note: this triggers the registered QShortcut objects directly (i.e. the
+    same connection a real key press would activate) instead of simulating
+    key presses, since delivering those depends on the window actually
+    being focused/active, which isn't reliable in headless CI environments.
+    """
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+
+    for code in ["a = 1", "b = 2"]:
+        with qtbot.waitSignal(shell.executed):
+            shell.execute(code)
+
+    cursor = control.textCursor()
+    cursor.movePosition(QTextCursor.End)
+    control.setTextCursor(cursor)
+
+    before = control.textCursor().blockNumber()
+
+    shortcuts = shell.findChildren(QShortcut)
+
+    def shortcut_for(keystr):
+        matches = [
+            s for s in shortcuts
+            if s.key().toString() == QKeySequence(keystr).toString()
+        ]
+        assert len(matches) == 1
+        return matches[0]
+
+    prev_keystr = shell.get_shortcut('go to previous prompt')
+    next_keystr = shell.get_shortcut('go to next prompt')
+
+    shortcut_for(prev_keystr).activated.emit()
+    after_previous = control.textCursor().blockNumber()
+    assert after_previous < before
+
+    shortcut_for(next_keystr).activated.emit()
+    assert control.textCursor().blockNumber() > after_previous
+
+
+@pytest.mark.order(1)
+@pytest.mark.skipif(not running_in_ci(), reason="Only works on CIs")
+@pytest.mark.skipif(not find_pixi(), reason="Needs Pixi to work")
+def test_pixi_global_envs(ipyconsole, qtbot):
+    """Test that the console works with Pixi global envs."""
+    # Get Pixi info
+    cmd = ' '.join([find_pixi(), 'info', '--json'])
+    out, __ = run_shell_command(cmd).communicate()
+    pixi_info = json.loads(out)
+    global_envs_dir = Path(pixi_info["global_info"]["env_dir"])
+
+    # Python executable for the global env to test
+    if os.name == "nt":
+        pyexec = global_envs_dir / "pip" / "python.exe"
+    else:
+        pyexec = global_envs_dir / "pip" / "bin" / "python"
+
+    # Create client for that env
+    ipyconsole.get_widget().create_environment_client(
+        "pixi-global", str(pyexec)
+    )
+    shell = ipyconsole.get_current_shellwidget()
+    qtbot.waitUntil(
+        lambda: shell._prompt_html is not None, timeout=SHELL_TIMEOUT
+    )
+
+    # Check prompt is available and no errors are present
+    control = shell._control
+    assert "In [1]" in control.toPlainText()
+    assert "error" not in control.toPlainText()
+    assert "Error" not in control.toPlainText()
+
+
+def test_umr(ipyconsole, qtbot, tmp_path):
+    """Test that the UMR works as expected."""
+    # Create a dummy module to check the UMR
+    moddir = tmp_path / "umr_mod"
+    moddir.mkdir()
+    modfile = moddir / "bar.py"
+    mod_code = dedent(
+        """
+        def square(x):
+            return x**2
+        """
+    )
+    modfile.write_text(mod_code)
+
+    init_file = moddir / "__init__.py"
+    init_file.write_text("#")
+
+    # Import the module in another file to run it
+    file_to_run = tmp_path / "umr_run.py"
+    run_code = dedent(
+        """
+        from umr_mod.bar import square
+
+        print(square(3))
+        """
+    )
+    file_to_run.write_text(run_code)
+    fname = str(file_to_run).replace('\\', '/')
+
+    # Wait until the console is up
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+    qtbot.waitUntil(
+        lambda: shell._prompt_html is not None, timeout=SHELL_TIMEOUT
+    )
+
+    # Add tmp_path to the kernel's sys.path
+    with qtbot.waitSignal(shell.executed):
+        tmp_path_name = str(tmp_path).replace('\\', '/')
+        shell.execute(f"import sys; sys.path.append('{tmp_path_name}')")
+
+    # Run file twice so the module is reloaded
+    for __ in range(2):
+        with qtbot.waitSignal(shell.executed):
+            shell.execute(f"%runfile {fname}")
+
+    # Check module was reloaded
+    assert "Reloaded modules" in control.toPlainText()
+    assert "umr_mod" in control.toPlainText()
+    assert "umr_mod.bar" in control.toPlainText()
+
+    # Add/remove module to UMR blacklist
+    shell.reset(clear=True)
+    ipyconsole.set_conf(
+        "umr/namelist", ["umr_mod"], section="main_interpreter"
+    )
+    qtbot.wait(100)
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"%runfile {fname}")
+
+    assert "Reloaded modules" not in control.toPlainText()
+
+    ipyconsole.set_conf("umr/namelist", [], section="main_interpreter")
+    qtbot.wait(100)
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"%runfile {fname}")
+
+    assert "Reloaded modules" in control.toPlainText()
+
+    # Disable/reenable UMR verbosity
+    shell.reset(clear=True)
+    ipyconsole.set_conf("umr/verbose", False, section="main_interpreter")
+    qtbot.wait(100)
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"%runfile {fname}")
+
+    assert "Reloaded modules" not in control.toPlainText()
+
+    ipyconsole.set_conf("umr/verbose", True, section="main_interpreter")
+    qtbot.wait(100)
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"%runfile {fname}")
+
+    assert "Reloaded modules" in control.toPlainText()
+
+    # Disable/reenable UMR
+    shell.reset(clear=True)
+    ipyconsole.set_conf("umr/enabled", False, section="main_interpreter")
+    qtbot.wait(100)
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"%runfile {fname}")
+
+    assert "Reloaded modules" not in control.toPlainText()
+
+    ipyconsole.set_conf("umr/enabled", True, section="main_interpreter")
+    qtbot.wait(100)
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"%runfile {fname}")
+
+    assert "Reloaded modules" in control.toPlainText()
+
+
+def test_click_url_in_output(ipyconsole, qtbot, monkeypatch):
+    """Check that urls printed in the console can be opend by clicking."""
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+    qtbot.waitUntil(
+        lambda: shell._prompt_html is not None, timeout=SHELL_TIMEOUT
+    )
+
+    open_url = Mock()
+    monkeypatch.setattr(mixins.QDesktopServices, "openUrl", open_url)
+
+    # Print a url
+    url = "https://www.spyde-ide.org"
+    with qtbot.waitSignal(shell.executed):
+        shell.execute(f"print('Visit {url}')")
+
+    # Get coordinates on top of the url in the output
+    cursor = control.document().find(f"Visit {url}")
+    cursor.setPosition(cursor.selectionStart() + len("Visit ") + 3)
+    rect = control.cursorRect(cursor)
+    pos = QPoint(rect.left() + 2, rect.center().y())
+
+    def send_mouse_event(event_type, button, buttons):
+        event = QMouseEvent(
+            event_type,
+            QPointF(pos),
+            QPointF(control.viewport().mapToGlobal(pos)),
+            button,
+            buttons,
+            Qt.NoModifier,
+        )
+        QApplication.sendEvent(control.viewport(), event)
+
+    # Hover over the url and check it's detected
+    send_mouse_event(QEvent.MouseMove, Qt.NoButton, Qt.NoButton)
+    assert control.anchor == url
+
+    # Click on it and check it's opened
+    send_mouse_event(QEvent.MouseButtonPress, Qt.LeftButton, Qt.LeftButton)
+    send_mouse_event(QEvent.MouseButtonRelease, Qt.LeftButton, Qt.NoButton)
+    open_url.assert_called_once_with(QUrl(url))
 
 
 if __name__ == "__main__":

@@ -9,14 +9,17 @@ Shell Widget for the IPython Console
 """
 
 # Standard library imports
+from collections.abc import Callable
 import logging
 import os
 import os.path as osp
+import re
 import time
 from textwrap import dedent
+import typing
 
 # Third party imports
-from qtpy.QtCore import Qt, Signal, Slot
+from qtpy.QtCore import Qt, Signal, QEvent
 from qtpy.QtGui import QClipboard, QTextCursor, QTextFormat
 from qtpy.QtWidgets import QApplication, QMessageBox
 from spyder_kernels.comms.frontendcomm import CommError
@@ -25,9 +28,13 @@ from traitlets import observe
 
 # Local imports
 from spyder.api.plugins import Plugins
+from spyder.api.translations import _
 from spyder.api.widgets.mixins import SpyderWidgetMixin
-from spyder.config.base import _, is_conda_based_app, running_under_pytest
-from spyder.config.gui import get_color_scheme, is_dark_interface
+from spyder.config.base import (
+    is_conda_based_app,
+    get_safe_mode,
+    running_under_pytest,
+)
 from spyder.plugins.ipythonconsole.api import (
     IPythonConsoleWidgetCornerWidgets,
     IPythonConsoleWidgetMenus,
@@ -43,7 +50,11 @@ from spyder.plugins.ipythonconsole.widgets import (
 from spyder.utils import syntaxhighlighters as sh
 from spyder.utils.palette import SpyderPalette
 from spyder.utils.clipboard_helper import CLIPBOARD_HELPER
+from spyder.utils.theme_manager import THEME_MANAGER
 from spyder.widgets.helperwidgets import MessageCheckBox
+
+if typing.TYPE_CHECKING:
+    from spyder.plugins.ipythonconsole.widgets.client import ClientWidget
 
 
 logger = logging.getLogger(__name__)
@@ -51,6 +62,12 @@ logger = logging.getLogger(__name__)
 MODULES_FAQ_URL = (
     "https://docs.spyder-ide.org/5/faq.html#using-packages-installer"
 )
+
+# Text that a block must start with to be considered an input prompt by the
+# "Go to previous/next prompt" shortcuts. This matches regular prompts
+# ("In [1]: "), debugging prompts ("IPdb [1]: ") and the ones shown while
+# using a recursive debugger ("(IPdb [1]): ").
+PROMPT_BLOCK_RE = re.compile(r"^[ \t]*\(*(In|IPdb) \[\d+\]\)*: ")
 
 
 class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
@@ -119,7 +136,7 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
     sig_remote_execute = Signal()
 
     # For global working directory
-    sig_working_directory_changed = Signal(str)
+    sig_working_directory_changed = Signal(str, str)
 
     # For printing internal errors
     sig_exception_occurred = Signal(dict)
@@ -129,6 +146,19 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
 
     # Request plugins to send additional configuration to the Spyder kernel
     sig_config_spyder_kernel = Signal()
+
+    # Kernel ready
+    sig_kernel_is_ready = Signal()
+    """
+    Signal used to inform other Qt objects that the kernel is ready.
+
+    Notes
+    -----
+    * Do not connect directly to the `kernel_handler.sig_kernel_is_ready`
+      signal to receive updates about this because that object is replaced on
+      kernel restarts.
+    * See spyder-ide/spyder#24577 for more context.
+    """
 
     # To notify of kernel connection, disconnection and kernel errors
     sig_shellwidget_created = Signal(object)
@@ -156,7 +186,6 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         handlers,
         *args,
         special_kernel=None,
-        server_id=None,
         **kw,
     ):
         # To override the Qt widget used by RichJupyterWidget
@@ -165,10 +194,13 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         self.custom_edit = True
 
         super().__init__(*args, **kw)
-        self.ipyclient = ipyclient
+        self.ipyclient: ClientWidget = ipyclient
         self.additional_options = additional_options
         self.special_kernel = special_kernel
-        self.server_id = server_id
+
+        # Blocks corresponding to previously shown prompts, used to jump
+        # between them with the "Go to previous/next prompt" shortcuts.
+        self._prompt_blocks = []
 
         # Keyboard shortcuts
         # Registered here to use shellwidget as the parent
@@ -221,6 +253,11 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         self.print_action.setShortcut('')
 
     # ---- Public API
+    @property
+    def server_id(self):
+        if self.is_remote():
+            return self.ipyclient.jupyter_api.server_id
+
     @property
     def is_spyder_kernel(self):
         if self.kernel_handler is None:
@@ -316,15 +353,24 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         self.kernel_client = None
         self.kernel_manager = None
         self.kernel_handler = None
+        self.is_kernel_configured = False
 
     def handle_kernel_is_ready(self):
         """The kernel is ready"""
+        # This can be called after the shell started to shut down (e.g. when
+        # pending events are processed while closing a client), in which case
+        # we must not set up the kernel or show the banner (the latter makes
+        # a blocking kernel call that would never be answered).
+        if self.shutting_down:
+            return
+
         if (
             self.kernel_handler.connection_state ==
             KernelConnectionState.SpyderKernelReady
         ):
             self.setup_spyder_kernel()
             self._show_banner()
+            self.sig_kernel_is_ready.emit()
 
     def handle_kernel_connection_error(self):
         """An error occurred when connecting to the kernel."""
@@ -413,6 +459,15 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
 
         self.send_spyder_kernel_configuration()
 
+        # Update sys.path
+        paths = self.get_conf(
+            "spyder_pythonpath", section="pythonpath_manager"
+        )
+        prioritize = self.get_conf(
+            "prioritize", section="pythonpath_manager"
+        )
+        self.update_syspath(paths, prioritize)
+
         run_lines = self.get_conf('startup/run_lines')
         if run_lines:
             self.execute(run_lines, hidden=True)
@@ -434,6 +489,33 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
 
         # Set current cwd
         self.set_cwd()
+
+        # Enable/disable features for testing
+        self.set_testing()
+
+        # Set autocall
+        self.set_autocall(self.get_conf('autocall'))
+
+        # Set greedy completer
+        self.set_greedy_completer(self.get_conf('greedy_completer'))
+
+        # Set Jedi Completer
+        self.set_jedi_completer(self.get_conf('jedi_completer'))
+
+        # Set UMR enabled
+        self.set_umr_enabled(
+            self.get_conf("umr/enabled", section="main_interpreter")
+        )
+
+        # Set UMR verbose
+        self.set_umr_verbose(
+            self.get_conf("umr/verbose", section="main_interpreter")
+        )
+
+        # Set UMR list of excluded modules
+        self.set_umr_namelist(
+            self.get_conf("umr/namelist", section="main_interpreter")
+        )
 
         # To apply style
         self.set_color_scheme(self.syntax_style, reset=False)
@@ -476,6 +558,27 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
 
         self._kernel_configuration[key] = value
 
+    def register_kernel_call_handler(self, handler_id: str, handler: Callable):
+        """Register a comm handler."""
+        self.kernel_comm_handlers[handler_id] = handler
+
+        # When this class is initialized, not all handlers are passed to its
+        # constructor (i.e. some are registered afterwards). But after a kernel
+        # restart, all handlers should have been registered. So, this check
+        # prevents registering non-init handlers multiple times after a restart
+        if (
+            handler_id
+            not in self.kernel_handler.kernel_comm._remote_call_handlers
+        ):
+            self.kernel_handler.kernel_comm.register_call_handler(
+                handler_id, handler
+            )
+
+    def unregister_kernel_call_handler(self, handler_id: str):
+        """Unregister a comm handler."""
+        self.kernel_comm_handlers.pop(handler_id, None)
+        self.kernel_handler.kernel_comm.unregister_call_handler(handler_id)
+
     def kernel_configure_callback(self, dic):
         """Kernel configuration callback"""
         for key, value in dic.items():
@@ -505,9 +608,7 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
                 self.call_kernel(interrupt=True).raise_interrupt_signal()
             elif self.is_remote():
                 # Request an interrupt to the server for remote kernels
-                self.ipyclient.sig_interrupt_kernel_requested.emit(
-                    self.server_id, self.ipyclient.kernel_id
-                )
+                self.ipyclient.interrupt_remote_kernel()
             else:
                 self._append_html(
                     _("<br><br>The kernel appears to be dead, so it can't be "
@@ -525,6 +626,10 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         Executes source or the input buffer, possibly prompting for more
         input.
         """
+        # Start remote wait indicator for network loss
+        if self.is_remote():
+            self.ipyclient._start_execution_loading_timer()
+
         # Needed for cases where there is no kernel initialized but
         # an execution is triggered like when setting initial configs.
         # See spyder-ide/spyder#16896
@@ -533,7 +638,7 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         if self._executing:
             self._execute_queue.append((source, hidden, interactive))
             return
-        super(ShellWidget, self).execute(source, hidden, interactive)
+        super().execute(source, hidden, interactive)
 
     def is_running(self):
         """Check if shell is running."""
@@ -554,22 +659,20 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
             Whether to emit a Qt signal that informs other panes in Spyder that
             the current working directory has changed.
         """
-        if self.ipyclient.hostname is not None:
-            # Only sync for local kernels
-            return
-
         if dirname is None:
             if not self.get_cwd():
                 return
             dirname = self.get_cwd()
-        elif os.name == 'nt':
+        elif os.name == 'nt' and self.server_id is None:
             # Use normpath instead of replacing '\' with '\\'
             # See spyder-ide/spyder#10785
             dirname = osp.normpath(dirname)
+
+        logger.debug(f"Attempt to change cwd to {dirname}")
         self.set_kernel_configuration("cwd", dirname)
 
         if emit_cwd_change:
-            self.sig_working_directory_changed.emit(dirname)
+            self.sig_working_directory_changed.emit(dirname, self.server_id)
 
     def send_mpl_backend(self, option=None):
         """
@@ -682,10 +785,10 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         New state received from kernel.
         """
         cwd = state.pop("cwd", None)
-        if cwd and self.get_cwd() and cwd != self.get_cwd():
+        if cwd and cwd != self.get_cwd():
             # Only set it if self.get_cwd() is already set
             self._kernel_configuration["cwd"] = cwd
-            self.sig_working_directory_changed.emit(cwd)
+            self.sig_working_directory_changed.emit(cwd, self.server_id)
 
         if state:
             self.sig_kernel_state_arrived.emit(state)
@@ -701,25 +804,37 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         self.set_bracket_matcher_color_scheme(color_scheme)
         self.style_sheet, dark_color = create_qss_style(color_scheme)
         self.syntax_style = color_scheme
-        self._style_sheet_changed()
-        self._syntax_style_changed(changed={})
-        if reset:
-            self.reset(clear=True)
+
         if not self.spyder_kernel_ready:
             # Will be sent later
             return
+
+        if reset:
+            # Don't clear console and show a message instead to prevent
+            # removing important content from users' consoles.
+            # Fixes spyder-ide/spyder#9896
+            self.reset(clear=False)
+            self._append_plain_text(
+                "\n\nNote: Clearing the console is necessary to fully apply "
+                "the new syntax style you selected."
+            )
         self.set_kernel_configuration(
             "color scheme", "dark" if not dark_color else "light"
         )
+        color_scheme = THEME_MANAGER.get_color_scheme(self.syntax_style)
+        self.set_kernel_configuration(
+            "traceback_highlight_style",
+            color_scheme,
+        )
 
-    def update_syspath(self, path_dict, new_path_dict):
+    def update_syspath(self, new_paths, prioritize):
         """Update sys.path contents in the kernel."""
         # Prevent error when the kernel is not available and users open/close
         # projects or use the Python path manager.
         # Fixes spyder-ide/spyder#21563
         if self.kernel_handler is not None:
             self.call_kernel(interrupt=True, blocking=False).update_syspath(
-                path_dict, new_path_dict
+                new_paths, prioritize
             )
 
     def request_syspath(self):
@@ -780,6 +895,23 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         """Set if autocall functionality is enabled or not."""
         self.set_kernel_configuration(
             "autocall", autocall
+        )
+
+    def set_umr_enabled(self, umr_enabled: bool):
+        """Set whether the UMR is enabled."""
+        self.set_kernel_configuration("umr_enabled", umr_enabled)
+
+    def set_umr_verbose(self, umr_verbose: bool):
+        """Set whether the UMR verbosity is enabled."""
+        self.set_kernel_configuration("umr_verbose", umr_verbose)
+
+    def set_umr_namelist(self, umr_namelist: list[str]):
+        """Set list of modules excluded from the UMR."""
+        self.set_kernel_configuration("umr_namelist", umr_namelist)
+
+    def set_testing(self):
+        self.set_kernel_configuration(
+            "testing_enabled", running_under_pytest() or get_safe_mode()
         )
 
     # --- To handle the banner
@@ -856,11 +988,6 @@ overrided by the Sympy module (e.g. plot)
         # Stop reading as any input has been removed.
         self._reading = False
 
-    @Slot()
-    def _reset_namespace(self):
-        warning = self.get_conf('show_reset_namespace_warning')
-        self.reset_namespace(warning=warning)
-
     def reset_namespace(self, warning=False, message=False):
         """Reset the namespace by removing all names defined by the user."""
         # Don't show the warning when running our tests.
@@ -909,36 +1036,6 @@ overrided by the Sympy module (e.g. plot)
         else:
             self._update_reset_options(message_box)
 
-    def _perform_reset(self, message):
-        """
-        Perform the reset namespace operation.
-
-        Parameters
-        ----------
-        message: bool
-            Whether to show a message in the console telling users the
-            namespace was reset.
-        """
-        try:
-            if self.is_waiting_pdb_input():
-                self.execute('%reset -f')
-            else:
-                if message:
-                    self.reset()
-                    self._append_html(
-                        _("<br><br>Removing all variables...<br>"),
-                        before_prompt=False
-                    )
-                    self.insert_horizontal_ruler()
-                self.silent_execute("%reset -f")
-                self.set_special_kernel()
-
-                if self.spyder_kernel_ready:
-                    self.call_kernel().close_all_mpl_figures()
-                    self.send_spyder_kernel_configuration()
-        except AttributeError:
-            pass
-
     def set_special_kernel(self):
         """Reset special kernel"""
         if not self.special_kernel:
@@ -948,17 +1045,6 @@ overrided by the Sympy module (e.g. plot)
         self.set_kernel_configuration(
             "special_kernel", self.special_kernel
         )
-
-    def _update_reset_options(self, message_box):
-        """
-        Update options and variables based on the interaction in the
-        reset warning message box shown to the user.
-        """
-        self.set_conf(
-            'show_reset_namespace_warning',
-            not message_box.is_checked()
-        )
-        self.ipyclient.reset_warning = not message_box.is_checked()
 
     def regiter_shortcuts(self):
         """Register shortcuts for this widget."""
@@ -972,6 +1058,8 @@ overrided by the Sympy module (e.g. plot)
             ('enter array inline', self._control.enter_array_inline),
             ('enter array table', self._control.enter_array_table),
             ('clear line', self.ipyclient.clear_line),
+            ('go to previous prompt', self.jump_to_previous_prompt),
+            ('go to next prompt', self.jump_to_next_prompt),
         )
 
         for name, callback in shortcuts:
@@ -1048,7 +1136,7 @@ overrided by the Sympy module (e.g. plot)
 
         # This makes the header text have good contrast against its background
         # for the light theme.
-        if is_dark_interface():
+        if THEME_MANAGER.is_dark_interface():
             font_color = SpyderPalette.COLOR_TEXT_1
         else:
             font_color = 'white'
@@ -1087,7 +1175,15 @@ overrided by the Sympy module (e.g. plot)
 
     def is_remote(self):
         """Check if this shell is connected to a remote server."""
-        return self.server_id is not None
+        return self.ipyclient.is_remote()
+
+    def jump_to_previous_prompt(self):
+        """Jump to the previous prompt, if there is one."""
+        self._jump_to_prompt(step=-1)
+
+    def jump_to_next_prompt(self):
+        """Jump to the next prompt, if there is one."""
+        self._jump_to_prompt(step=1)
 
     # ---- Public methods (overrode by us)
     def paste(self, mode=QClipboard.Clipboard):
@@ -1219,8 +1315,105 @@ overrided by the Sympy module (e.g. plot)
         # Fixes spyder-ide/spyder#22593
         self.banner = banner
 
+        # Ensure banner can not be undone after insertion
+        # See https://github.com/spyder-ide/spyder/pull/24726#discussion_r2229475275
+        self._control.document().clearUndoRedoStacks()
+
         # Only do this once
         self._is_banner_shown = True
+
+    def _reset_namespace(self):
+        warning = self.get_conf('show_reset_namespace_warning')
+        self.reset_namespace(warning=warning)
+
+    def _perform_reset(self, message):
+        """
+        Perform the reset namespace operation.
+
+        Parameters
+        ----------
+        message: bool
+            Whether to show a message in the console telling users the
+            namespace was reset.
+        """
+        try:
+            if self.is_waiting_pdb_input():
+                self.execute('%reset -f')
+            else:
+                if message:
+                    self.reset()
+                    self._append_html(
+                        _("<br><br>Removing all variables...<br>"),
+                        before_prompt=False
+                    )
+                    self.insert_horizontal_ruler()
+                self.silent_execute("%reset -f")
+                self.set_special_kernel()
+
+                if self.spyder_kernel_ready:
+                    self.call_kernel().close_all_mpl_figures()
+                    self.send_spyder_kernel_configuration()
+        except AttributeError:
+            pass
+
+    def _update_reset_options(self, message_box):
+        """
+        Update options and variables based on the interaction in the
+        reset warning message box shown to the user.
+        """
+        self.set_conf(
+            'show_reset_namespace_warning',
+            not message_box.is_checked()
+        )
+        self.ipyclient.reset_warning = not message_box.is_checked()
+
+    def _valid_prompt_blocks(self):
+        """
+        Return the tracked prompt blocks that are still shown in the console.
+
+        Entries in `_prompt_blocks` can become stale (e.g. after the console
+        is cleared through the "Clear console" action or a user-typed
+        "%clear"/"%cls"), and Qt doesn't always mark the corresponding blocks
+        as invalid (this was seen on Windows), so we also check that a
+        block's text still starts with a prompt before keeping it.
+        """
+        self._prompt_blocks = [
+            block for block in self._prompt_blocks
+            if block.isValid() and PROMPT_BLOCK_RE.match(block.text())
+        ]
+        return self._prompt_blocks
+
+    def _jump_to_prompt(self, step):
+        """
+        Move the cursor to the closest prompt before (step < 0) or after
+        (step > 0) the current cursor position.
+        """
+        current_number = self._control.textCursor().blockNumber()
+        blocks_by_number = {
+            block.blockNumber(): block
+            for block in self._valid_prompt_blocks()
+        }
+
+        if step < 0:
+            candidates = [n for n in blocks_by_number if n < current_number]
+            target = max(candidates) if candidates else None
+        else:
+            candidates = [n for n in blocks_by_number if n > current_number]
+            target = min(candidates) if candidates else None
+
+        if target is None:
+            return
+
+        block = blocks_by_number[target]
+
+        cursor = self._control.textCursor()
+        # Position the cursor right after the prompt (e.g. "In [1]: "), not
+        # before it. The offset is computed from the block's current text so
+        # it stays correct if the prompt number is updated later on.
+        offset = PROMPT_BLOCK_RE.match(block.text()).end()
+        cursor.setPosition(block.position() + offset)
+        self._control.setTextCursor(cursor)
+        self._control.ensureCursorVisible()
 
     # ---- Private API (overrode by us)
     def _event_filter_console_keypress(self, event):
@@ -1243,6 +1436,9 @@ overrided by the Sympy module (e.g. plot)
         if exec_count == 0 and self._kernel_is_starting:
             self.ipyclient.t0 = time.monotonic()
             self._kernel_is_starting = False
+
+        if self.is_remote():
+            self.ipyclient._stop_execution_loading()
 
         # This catches an error when doing the teardown of a test.
         try:
@@ -1338,6 +1534,16 @@ overrided by the Sympy module (e.g. plot)
                     section=ClientContextMenuSections.Edit
                 )
 
+            for name in [
+                ClientContextMenuActions.MoveToPreviousPrompt,
+                ClientContextMenuActions.MoveToNextPrompt
+            ]:
+                self.add_item_to_menu(
+                    self.get_action(name),
+                    context_menu,
+                    section=ClientContextMenuSections.Navigation
+                )
+
             self.add_item_to_menu(
                 self.get_action(ClientContextMenuActions.InspectObject),
                 context_menu,
@@ -1368,6 +1574,12 @@ overrided by the Sympy module (e.g. plot)
                     section=ClientContextMenuSections.Clear
                 )
 
+            self.add_item_to_menu(
+                self.get_action(ClientContextMenuActions.Quit),
+                context_menu,
+                section=ClientContextMenuSections.Quit
+            )
+
         return context_menu
 
     def _banner_default(self):
@@ -1382,19 +1594,15 @@ overrided by the Sympy module (e.g. plot)
         )
         stop_button.setEnabled(False)
 
-        if self.is_remote():
-            # Inform that the kernel died to the Remote client plugin so that
-            # it can try to reconnect to it.
-            self._kernel_restarted_message(died=True)
-            self.ipyclient.sig_kernel_died.emit()
-        else:
-            super()._handle_kernel_died(since_last_heartbeat)
+        super()._handle_kernel_died(since_last_heartbeat)
 
-    def _kernel_restarted_message(self, died=True):
-        msg = (
-            _("The kernel died, restarting...") if died
-            else _("Restarting kernel...")
-        )
+    def _kernel_restarted_message(self, died=True, reconnected=False):
+        if died:
+            msg = _("The kernel died, restarting...")
+        elif reconnected:
+            msg = _("Kernel reconnected...")
+        else:
+            msg = _("Restarting kernel...")
 
         if (
             died
@@ -1434,15 +1642,9 @@ overrided by the Sympy module (e.g. plot)
             # ignore premature calls
             return
         if self.syntax_style:
-            color_scheme = get_color_scheme(self.syntax_style)
+            color_scheme = THEME_MANAGER.get_color_scheme(self.syntax_style)
             self._highlighter._style = create_style_class(color_scheme)
             self._highlighter._clear_caches()
-            if changed is None:
-                return
-            self.set_kernel_configuration(
-                "traceback_highlight_style",
-                color_scheme,
-            )
         else:
             self._highlighter.set_style_sheet(self.style_sheet)
 
@@ -1451,7 +1653,7 @@ overrided by the Sympy module (e.g. plot)
         Get a color as qtconsole.styles._get_color() would return from
         a builtin Pygments style.
         """
-        color_scheme = get_color_scheme(self.syntax_style)
+        color_scheme = THEME_MANAGER.get_color_scheme(self.syntax_style)
         return dict(
             bgcolor=color_scheme['background'],
             select=color_scheme['background'],
@@ -1463,9 +1665,45 @@ overrided by the Sympy module (e.g. plot)
             self._highlighter.highlighting_on = True
             self.sig_prompt_ready.emit()
 
+    def _show_interpreter_prompt(self, number=None):
+        """Reimplemented to keep track of the blocks where prompts appear."""
+        super()._show_interpreter_prompt(number)
+
+        # `number` is None when this call only requests a prompt number from
+        # the kernel, i.e. no prompt has actually been shown yet.
+        if number is not None and self._previous_prompt_obj is not None:
+            self._prompt_blocks.append(self._previous_prompt_obj.block)
+
+    def _show_prompt(self, prompt=None, html=False, newline=True,
+                     separator=True):
+        """
+        Reimplemented to add html format to debugging prompts and keep track
+        of the blocks where they appear.
+
+        This consolidates what used to be DebuggingWidget's own override of
+        this method, since having both classes override it made one shadow
+        the other depending on the MRO.
+
+        Debugging prompts (`IPdb [ ]: `) are shown through this method
+        instead of `_show_interpreter_prompt`, so they need to be tracked
+        here for the "Go to previous/next prompt" shortcuts to navigate
+        them.
+        """
+        is_pdb_prompt = (
+            self._pdb_prompt is not None and prompt == self._pdb_prompt
+        )
+        if is_pdb_prompt:
+            html = True
+            prompt = '<span class="in-prompt">%s</span>' % prompt
+
+        super()._show_prompt(prompt, html, newline, separator)
+
+        if is_pdb_prompt:
+            self._prompt_blocks.append(self._control.document().lastBlock())
+
     def _handle_execute_input(self, msg):
         """Handle an execute_input message"""
-        super(ShellWidget, self)._handle_execute_input(msg)
+        super()._handle_execute_input(msg)
         self.sig_remote_execute.emit()
 
     def _process_execute_error(self, msg):
@@ -1473,7 +1711,7 @@ overrided by the Sympy module (e.g. plot)
         Display a message when using our installers to explain users
         how to use modules that doesn't come with them.
         """
-        super(ShellWidget, self)._process_execute_error(msg)
+        super()._process_execute_error(msg)
         if self.show_modules_message:
             error = msg['content']['traceback']
             if any(['ModuleNotFoundError' in frame or 'ImportError' in frame
@@ -1491,12 +1729,22 @@ overrided by the Sympy module (e.g. plot)
     def focusInEvent(self, event):
         """Reimplement Qt method to send focus change notification"""
         self.sig_focus_changed.emit()
-        return super(ShellWidget, self).focusInEvent(event)
+        return super().focusInEvent(event)
 
     def focusOutEvent(self, event):
         """Reimplement Qt method to send focus change notification"""
         self.sig_focus_changed.emit()
-        return super(ShellWidget, self).focusOutEvent(event)
+        return super().focusOutEvent(event)
+    
+    def eventFilter(self, obj, event):
+        if (
+            event.type() == QEvent.Wheel
+            and self._control_key_down(event.modifiers())
+            and self.get_conf('disable_zoom_mouse', section='main')
+        ):
+            return False
+
+        return super().eventFilter(obj, event)
 
     # ---- Python methods
     def __repr__(self):

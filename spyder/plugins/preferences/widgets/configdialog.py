@@ -10,8 +10,9 @@ from qtpy.QtWidgets import QDialog, QDialogButtonBox, QHBoxLayout, QPushButton
 from superqt.utils import qdebounced
 
 # Local imports
+from spyder.api.translations import _
 from spyder.api.widgets.dialogs import SpyderDialogButtonBox
-from spyder.config.base import _, load_lang_conf
+from spyder.config.base import load_lang_conf
 from spyder.config.manager import CONF
 from spyder.utils.icon_manager import ima
 from spyder.utils.stylesheet import MAC, WIN
@@ -28,11 +29,11 @@ class ConfigDialog(SidebarDialog):
 
     # Constants
     TITLE = _("Preferences")
-    ICON = ima.icon('configure')
     MIN_WIDTH = 940 if MAC else (875 if WIN else 920)
     MIN_HEIGHT = 700 if MAC else (660 if WIN else 670)
 
     def __init__(self, parent=None):
+        self.ICON = ima.icon('configure')
         SidebarDialog.__init__(self, parent)
 
         # Attributes
@@ -52,12 +53,7 @@ class ConfigDialog(SidebarDialog):
             if page is None:
                 continue
 
-            try:
-                # New API
-                section = page.plugin.NAME
-            except AttributeError:
-                section = page.CONF_SECTION
-
+            section = page.plugin.NAME
             if section == name:
                 return idx
         else:
@@ -82,8 +78,9 @@ class ConfigDialog(SidebarDialog):
 
     def current_page_changed(self, index):
         widget = self.get_page(index)
-        self.apply_btn.setVisible(widget.apply_callback is not None)
-        self.apply_btn.setEnabled(widget.is_modified)
+        if widget is not None:
+            self.apply_btn.setVisible(widget.apply_callback is not None)
+            self.apply_btn.setEnabled(widget.is_modified)
 
     def add_page(self, page, initialize=False):
         # Signals

@@ -15,6 +15,7 @@ import sys
 
 # Third party imports
 from flaky import flaky
+from lsprotocol import types as lsp
 import pytest
 import pytestqt
 from qtpy.QtCore import Qt
@@ -24,11 +25,7 @@ from spyder_kernels.utils.pythonenv import is_conda_env
 # Local imports
 from spyder.config.base import running_in_ci
 from spyder.config.manager import CONF
-from spyder.plugins.completion.api import (
-    CompletionRequestTypes, CompletionItemKind)
-from spyder.plugins.completion.providers.languageserver.providers.utils import (
-    path_as_uri
-)
+from spyder.plugins.languageservices.api.uri import path_as_uri
 from spyder.utils.conda import get_list_conda_envs
 
 
@@ -58,10 +55,9 @@ def test_fallback_completions(completions_codeeditor, qtbot):
     code_editor.go_to_line(1)
 
     # Add some words in comments
-    qtbot.keyClicks(code_editor, '# some comment and whole words')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, '# some comment and whole words')
 
     # Enter for new line
     qtbot.keyPress(code_editor, Qt.Key_Enter, delay=1000)
@@ -72,7 +68,7 @@ def test_fallback_completions(completions_codeeditor, qtbot):
         qtbot.keyPress(code_editor, Qt.Key_Tab)
 
     # Assert all retrieved words start with 'wh'
-    assert all({x['insertText'].startswith('wh') for x in sig.args[0]})
+    assert all({x.insert_text.startswith('wh') for x in sig.args[0]})
 
     # Delete 'wh'
     for _ in range(2):
@@ -87,7 +83,7 @@ def test_fallback_completions(completions_codeeditor, qtbot):
                           timeout=10000) as sig:
         qtbot.keyPress(code_editor, Qt.Key_Tab)
 
-    word_set = {x['insertText'] for x in sig.args[0]}
+    word_set = {x.insert_text for x in sig.args[0]}
     assert 'another' in word_set
 
     # Assert that keywords are also retrieved
@@ -97,12 +93,12 @@ def test_fallback_completions(completions_codeeditor, qtbot):
         qtbot.keyPress(code_editor, Qt.Key_Backspace)
 
     qtbot.keyPress(code_editor, Qt.Key_Enter, delay=300)
+    qtbot.keyClicks(code_editor, 'a')
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
-        qtbot.keyClicks(code_editor, 'a')
         qtbot.keyPress(code_editor, Qt.Key_Tab, delay=300)
 
-    word_set = {x['insertText'] for x in sig.args[0]}
+    word_set = {x.insert_text for x in sig.args[0]}
     assert 'another' not in word_set
 
     # Check that fallback doesn't give an error with utf-16 characters.
@@ -115,7 +111,7 @@ def test_fallback_completions(completions_codeeditor, qtbot):
         qtbot.keyClicks(code_editor, 'foob')
         qtbot.keyPress(code_editor, Qt.Key_Tab, delay=300)
 
-    word_set = {x['insertText'] for x in sig.args[0]}
+    word_set = {x.insert_text for x in sig.args[0]}
     assert 'foobar' in word_set
 
     code_editor.toggle_automatic_completions(True)
@@ -136,10 +132,9 @@ def test_space_completion(completions_codeeditor, qtbot):
     code_editor.go_to_line(1)
 
     # Complete from numpy --> from numpy import
-    qtbot.keyClicks(code_editor, 'from numpy ')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'from numpy ')
 
     # press tab and get completions
     with qtbot.waitSignal(completion.sig_show_completions,
@@ -148,7 +143,7 @@ def test_space_completion(completions_codeeditor, qtbot):
 
     qtbot.keyPress(completion, Qt.Key_Tab)
 
-    assert "import" in [x['label'] for x in sig.args[0]]
+    assert "import" in [x.label for x in sig.args[0]]
 
     assert code_editor.toPlainText() == 'from numpy import'
     assert not completion.isVisible()
@@ -178,10 +173,9 @@ def test_hide_widget_completion(completions_codeeditor, qtbot):
     code_editor.go_to_line(1)
 
     # Complete from numpy import --> from numpy import ?
-    qtbot.keyClicks(code_editor, 'from numpy import ')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'from numpy import ')
 
     # Press tab and get completions
     with qtbot.waitSignal(completion.sig_show_completions,
@@ -221,7 +215,7 @@ def test_automatic_completions(completions_codeeditor, qtbot):
                           timeout=3000) as sig:
         qtbot.keyClicks(code_editor, 'f', delay=delay)
 
-    assert "from" in [x['label'] for x in sig.args[0]]
+    assert "from" in [x.label for x in sig.args[0]]
     # qtbot.keyPress(code_editor, Qt.Key_Tab)
 
     qtbot.keyClicks(code_editor, 'rom')
@@ -241,13 +235,13 @@ def test_automatic_completions(completions_codeeditor, qtbot):
                           timeout=10000) as sig:
         qtbot.keyClicks(code_editor, ' n', delay=delay)
 
-    assert "ntpath" in [x['label'] for x in sig.args[0]]
+    assert "ntpath" in [x.label for x in sig.args[0]]
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyClicks(code_editor, 'ump', delay=delay)
 
-    assert "numpy" in [x['label'] for x in sig.args[0]]
+    assert "numpy" in [x.label for x in sig.args[0]]
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
@@ -291,7 +285,7 @@ def test_automatic_completions(completions_codeeditor, qtbot):
                           timeout=10000) as sig:
         qtbot.keyClicks(code_editor, ' r', delay=delay)
 
-    assert "random" in [x['label'] for x in sig.args[0]]
+    assert "random" in [x.label for x in sig.args[0]]
     code_editor.toggle_code_snippets(True)
 
 
@@ -369,8 +363,7 @@ def test_automatic_completions_parens_bug(completions_codeeditor, qtbot):
     # Set cursor to start
     code_editor.set_text('my_list = [1, 2, 3]\nlist_copy = list((my))')
     qtbot.wait(500)
-    cursor = code_editor.textCursor()
-    code_editor.moveCursor(cursor.End)
+    code_editor.moveCursor(QTextCursor.End)
 
     # Move cursor next to list((my$))
     qtbot.keyPress(code_editor, Qt.Key_Left)
@@ -382,15 +375,14 @@ def test_automatic_completions_parens_bug(completions_codeeditor, qtbot):
                           timeout=5000) as sig:
         qtbot.keyClicks(code_editor, '_', delay=delay)
 
-    assert "my_list" in [x['label'] for x in sig.args[0]]
+    assert "my_list" in [x.label for x in sig.args[0]]
     qtbot.keyPress(completion, Qt.Key_Enter)
 
     # Square braces:
     # Set cursor to start
     code_editor.set_text('my_dic = {1: 1, 2: 2}\nonesee = 1\none = my_dic[on]')
     qtbot.wait(500)
-    cursor = code_editor.textCursor()
-    code_editor.moveCursor(cursor.End)
+    code_editor.moveCursor(QTextCursor.End)
 
     # Move cursor next to my_dic[on$]
     qtbot.keyPress(code_editor, Qt.Key_Left)
@@ -401,15 +393,14 @@ def test_automatic_completions_parens_bug(completions_codeeditor, qtbot):
                           timeout=5000) as sig:
         qtbot.keyClicks(code_editor, 'e', delay=delay)
 
-    assert "onesee" in [x['label'] for x in sig.args[0]]
+    assert "onesee" in [x.label for x in sig.args[0]]
     qtbot.keyPress(completion, Qt.Key_Enter)
 
     # Curly braces:
     # Set cursor to start
     code_editor.set_text('my_dic = {1: 1, 2: 2}\nonesee = 1\none = {on}')
     qtbot.wait(500)
-    cursor = code_editor.textCursor()
-    code_editor.moveCursor(cursor.End)
+    code_editor.moveCursor(QTextCursor.End)
 
     # Move cursor next to {on*}
     qtbot.keyPress(code_editor, Qt.Key_Left)
@@ -420,16 +411,27 @@ def test_automatic_completions_parens_bug(completions_codeeditor, qtbot):
                           timeout=5000) as sig:
         qtbot.keyClicks(code_editor, 'e', delay=delay)
 
-    assert "onesee" in [x['label'] for x in sig.args[0]]
+    assert "onesee" in [x.label for x in sig.args[0]]
     qtbot.keyPress(completion, Qt.Key_Enter)
 
 
 @pytest.mark.order(1)
 @flaky(max_runs=5)
-def test_completions(completions_codeeditor, qtbot):
+def test_completions(completions_codeeditor, qtbot, request):
     """Exercise code completion in several ways."""
-    code_editor, _ = completions_codeeditor
+    code_editor, completion_plugin = completions_codeeditor
     completion = code_editor.completion_widget
+
+    # This test asserts on the exact set of completions returned by the Python
+    # language server (exactly Jedi's six ``math.f*`` functions and the
+    # single-match auto-insert for ``math.h``). The fallback (buffer words and
+    # keywords) and snippet providers race with file registration on the shared
+    # completion plugin and also adds items to member-access popups.
+    language_status = completion_plugin.language_status['python']
+    saved_status = dict(language_status)
+    for provider in ('fallback', 'snippets'):
+        language_status[provider] = False
+    request.addfinalizer(lambda: language_status.update(saved_status))
 
     code_editor.toggle_automatic_completions(False)
     code_editor.toggle_code_snippets(False)
@@ -438,46 +440,43 @@ def test_completions(completions_codeeditor, qtbot):
     code_editor.go_to_line(1)
 
     # Complete dunder imports from _ --> import _foo/_foom
-    qtbot.keyClicks(code_editor, 'from _')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'from _')
 
     # press tab and get completions
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyPress(code_editor, Qt.Key_Tab)
-    assert "__future__" in [x['label'] for x in sig.args[0]]
+    assert "__future__" in [x.label for x in sig.args[0]]
     code_editor.set_text('')  # Delete line
     code_editor.go_to_line(1)
 
     # Complete underscore variables
-    qtbot.keyClicks(code_editor, '_foo = 1;_foom = 2;_fo')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, '_foo = 1;_foom = 2;_fo')
 
     # press tab and get completions
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyPress(code_editor, Qt.Key_Tab)
-    completions = [x['label'] for x in sig.args[0]]
+    completions = [x.label for x in sig.args[0]]
     assert "_foo" in completions
     assert "_foom" in completions
     code_editor.set_text('')  # Delete line
     code_editor.go_to_line(1)
 
     # Complete import mat--> import math
-    qtbot.keyClicks(code_editor, 'import mat')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'import mat')
 
     # press tab and get completions
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyPress(code_editor, Qt.Key_Tab)
-    assert "math" in [x['label'] for x in sig.args[0]]
+    assert "math" in [x.label for x in sig.args[0]]
 
     # enter should accept first completion
     qtbot.keyPress(completion, Qt.Key_Enter, delay=300)
@@ -487,10 +486,9 @@ def test_completions(completions_codeeditor, qtbot):
     qtbot.keyPress(code_editor, Qt.Key_Enter, delay=300)
 
     # Complete math.h() -> math.hypot()
-    qtbot.keyClicks(code_editor, 'math.h')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'math.h')
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
@@ -498,11 +496,13 @@ def test_completions(completions_codeeditor, qtbot):
 
     qtbot.keyPress(completion, Qt.Key_Tab)
 
-    assert [x['label'] for x in sig.args[0]][0] in ["hypot(x, y)",
-                                                    "hypot(*coordinates)",
-                                                    'hypot(coordinates)']
+    assert [x.label for x in sig.args[0]][0] in [
+        "hypot(x, y)",
+        "hypot(*coordinates)",
+        "hypot(coordinates)",
+    ]
 
-    print([(x['label'], x['provider']) for x in sig.args[0]])
+    print([(x.label, (x.data or {}).get('provider')) for x in sig.args[0]])
 
     assert code_editor.toPlainText() == 'import math\nmath.hypot'
 
@@ -522,19 +522,20 @@ def test_completions(completions_codeeditor, qtbot):
     qtbot.keyPress(code_editor, Qt.Key_Enter, delay=300)
 
     # Complete math.h() -> math.degrees()
-    qtbot.keyClicks(code_editor, 'math.h(')
-    qtbot.keyPress(code_editor, Qt.Key_Left, delay=300)
-    qtbot.keyClicks(code_editor, 'y')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'math.h(')
+        qtbot.keyPress(code_editor, Qt.Key_Left, delay=300)
+        qtbot.keyClicks(code_editor, 'y')
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyPress(code_editor, Qt.Key_Tab)
-    assert [x['label'] for x in sig.args[0]][0] in ["hypot(x, y)",
-                                                    "hypot(*coordinates)",
-                                                    'hypot(coordinates)']
+    assert [x.label for x in sig.args[0]][0] in [
+        "hypot(x, y)",
+        "hypot(*coordinates)",
+        'hypot(coordinates)'
+    ]
 
     # right for () + enter for new line
     qtbot.keyPress(code_editor, Qt.Key_Right, delay=300)
@@ -544,20 +545,19 @@ def test_completions(completions_codeeditor, qtbot):
                                         'math.hypot()\n'
 
     # Complete math.a <tab> ... s <enter> to math.asin
-    qtbot.keyClicks(code_editor, 'math.a')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'math.a')
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyPress(code_editor, Qt.Key_Tab)
-    assert "asin(x)" in [x['label'] for x in sig.args[0]]
+    assert "asin(x)" in [x.label for x in sig.args[0]]
     # Test if the list is updated
-    assert "acos(x)" == completion.completion_list[0]['label']
+    assert "acos(x)" == completion.completion_list[0].label
     qtbot.keyClicks(completion, 's')
     data = completion.item(0).data(Qt.UserRole)
-    assert "asin" == data['insertText']
+    assert "asin" == data.insert_text
     qtbot.keyPress(completion, Qt.Key_Enter, delay=300)
 
     # enter for new line
@@ -566,20 +566,26 @@ def test_completions(completions_codeeditor, qtbot):
                                         'math.hypot()\nmath.asin\n'
 
     # Check can get list back
-    qtbot.keyClicks(code_editor, 'math.f')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'math.f')
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyPress(code_editor, Qt.Key_Tab)
-    assert completion.count() == 6
-    assert "floor(x)" in [x['label'] for x in sig.args[0]]
+
+    # The number of `math.f*` functions varies depending on the
+    # Python and jedi versions.
+    # `math.fma` exists in Python 3.13 but is only in the stubs
+    # shipped by Jedi 0.20+.
+    math_f_count = completion.count()
+    assert math_f_count in (6, 7)
+
+    assert "floor(x)" in [x.label for x in sig.args[0]]
     qtbot.keyClicks(completion, 'l')
     assert completion.count() == 1
     qtbot.keyPress(completion, Qt.Key_Backspace)
-    assert completion.count() == 6
+    assert completion.count() == math_f_count
 
     # enter for new line
     qtbot.keyPress(code_editor, Qt.Key_Enter, delay=300)
@@ -588,16 +594,15 @@ def test_completions(completions_codeeditor, qtbot):
                                         'math.f\n'
 
     # Complete math.a <tab> s ...<enter> to math.asin
-    qtbot.keyClicks(code_editor, 'math.a')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'math.a')
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyPress(code_editor, Qt.Key_Tab)
         qtbot.keyPress(code_editor, 's')
-    assert "asin(x)" in [x['label'] for x in sig.args[0]]
+    assert "asin(x)" in [x.label for x in sig.args[0]]
     qtbot.keyPress(completion, Qt.Key_Enter, delay=300)
 
     # enter for new line
@@ -607,19 +612,19 @@ def test_completions(completions_codeeditor, qtbot):
                                         'math.f\nmath.asin\n'
 
     # Complete math.a|angle <tab> s ...<enter> to math.asin|angle
-    qtbot.keyClicks(code_editor, 'math.aangle')
-    for i in range(len('angle')):
-        qtbot.keyClick(code_editor, Qt.Key_Left)
-
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'math.aangle')
+        for i in range(len('angle')):
+            qtbot.keyClick(code_editor, Qt.Key_Left)
+
+
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
         qtbot.keyPress(code_editor, Qt.Key_Tab)
         qtbot.keyPress(code_editor, 's')
-    assert "asin(x)" in [x['label'] for x in sig.args[0]]
+    assert "asin(x)" in [x.label for x in sig.args[0]]
     qtbot.keyPress(completion, Qt.Key_Enter, delay=300)
     for i in range(len('angle')):
         qtbot.keyClick(code_editor, Qt.Key_Right)
@@ -631,10 +636,9 @@ def test_completions(completions_codeeditor, qtbot):
                                         'math.asinangle\n'
 
     # Check math.a <tab> <backspace> <escape> do not emit sig_show_completions
-    qtbot.keyClicks(code_editor, 'math.a')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'math.a')
 
     try:
         with qtbot.waitSignal(completion.sig_show_completions,
@@ -671,7 +675,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
     completion = code_editor.completion_widget
     snippets = code_editor.editor_extensions.get('SnippetsExtension')
 
-    CONF.set('completions', 'enable_code_snippets', True)
+    CONF.set('language_services', 'enable_code_snippets', True)
     completion_plugin.after_configuration_update([])
 
     code_editor.toggle_automatic_completions(False)
@@ -686,10 +690,9 @@ def test_code_snippets(completions_codeeditor, qtbot):
     """
     text = textwrap.dedent(text)
 
-    code_editor.insert_text(text)
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        code_editor.insert_text(text)
 
     qtbot.keyPress(code_editor, Qt.Key_Enter, delay=300)
     qtbot.keyPress(code_editor, Qt.Key_Enter, delay=300)
@@ -702,11 +705,12 @@ def test_code_snippets(completions_codeeditor, qtbot):
         qtbot.keyPress(completion, Qt.Key_Tab)
 
     assert 'test_func(xlonger, y1, some_z)' in {
-        x['label'] for x in sig.args[0]}
+        x.label for x in sig.args[0]
+    }
 
     expected_insert = 'test_func(${1:xlonger}, ${2:y1}, ${3:some_z})$0'
     insert = sig.args[0][0]
-    assert expected_insert == insert['insertText']
+    assert expected_insert == insert.insert_text
 
     assert snippets.is_snippet_active
     assert code_editor.has_selected_text()
@@ -748,7 +752,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
     qtbot.wait(5000)
 
     # Snippets are disabled when there are no more left
-    for _ in range(0, 3):
+    for _ in range(3):
         qtbot.keyPress(code_editor, Qt.Key_Tab)
     assert not snippets.is_snippet_active
 
@@ -797,7 +801,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
 
-    for _ in range(0, 2):
+    for _ in range(2):
         qtbot.keyPress(code_editor, Qt.Key_Tab)
     assert snippets.active_snippet == 3
 
@@ -843,7 +847,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
         code_editor.undo()
     assert len(snippets.snippets_map) == 4
 
-    for _ in range(0, 2):
+    for _ in range(2):
         qtbot.keyPress(code_editor, Qt.Key_Tab)
 
     cursor = code_editor.textCursor()
@@ -855,7 +859,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
         code_editor.redo()
     assert len(snippets.snippets_map) == 3
 
-    for _ in range(0, 3):
+    for _ in range(3):
         qtbot.keyPress(code_editor, Qt.Key_Tab)
     qtbot.keyPress(code_editor, Qt.Key_Right)
 
@@ -875,7 +879,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
     qtbot.keyPress(code_editor, Qt.Key_Right, delay=300)
     qtbot.keyPress(code_editor, Qt.Key_Backspace)
 
-    for _ in range(0, 3):
+    for _ in range(3):
         qtbot.keyPress(code_editor, Qt.Key_Tab)
 
     cursor = code_editor.textCursor()
@@ -884,7 +888,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
     text1 = cursor.selectedText()
     assert text1 == 'test_func(longer, y1, some_z)'
 
-    CONF.set('completions', 'enable_code_snippets', False)
+    CONF.set('language_services', 'enable_code_snippets', False)
     completion_plugin.after_configuration_update([])
 
     code_editor.toggle_automatic_completions(True)
@@ -901,10 +905,9 @@ def test_completion_order(completions_codeeditor, qtbot):
 
     # Set cursor to start
     code_editor.go_to_line(1)
-    qtbot.keyClicks(code_editor, 'impo')
     with qtbot.waitSignal(
             code_editor.completions_response_signal, timeout=30000):
-        code_editor.document_did_change()
+        qtbot.keyClicks(code_editor, 'impo')
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
@@ -913,7 +916,7 @@ def test_completion_order(completions_codeeditor, qtbot):
     qtbot.keyPress(completion, Qt.Key_Tab)
 
     first_completion = sig.args[0][0]
-    assert first_completion['insertText'] == 'import'
+    assert first_completion.insert_text == 'import'
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000) as sig:
@@ -929,7 +932,7 @@ def test_completion_order(completions_codeeditor, qtbot):
     qtbot.keyPress(completion, Qt.Key_Tab)
 
     first_completion = sig.args[0][0]
-    assert first_completion['insertText'] == 'ImportError'
+    assert first_completion.insert_text == 'ImportError'
 
 
 @pytest.mark.order(1)
@@ -949,10 +952,12 @@ def test_text_snippet_completions(completions_codeeditor, qtbot):
         qtbot.keyClicks(code_editor, 'f')
         qtbot.keyPress(code_editor, Qt.Key_Tab, delay=300)
 
-    results = [x for x in sig.args[0] if x['provider'] == 'Snippets']
+    results = [
+        x for x in sig.args[0] if (x.data or {}).get('provider') == 'Snippets'
+    ]
 
     # Assert all retrieved words start with 'f'
-    assert all({x['sortText'][1] in {'for', 'from'} for x in results})
+    assert all({x.filter_text in {'for', 'from'} for x in results})
 
     code_editor.toggle_automatic_completions(True)
     code_editor.toggle_code_snippets(True)
@@ -979,7 +984,7 @@ def spam():
     qtbot.keyClicks(code_editor, 'import foo')
     qtbot.keyPress(code_editor, Qt.Key_Enter)
     qtbot.keyClicks(code_editor, 'foo.s')
-    code_editor.document_did_change()
+    
     qtbot.keyPress(code_editor, Qt.Key_Tab)
     qtbot.wait(500)
     assert code_editor.toPlainText() == 'import foo\nfoo.s'
@@ -993,7 +998,7 @@ def spam():
     print(extra_paths)
     CONF.set('pythonpath_manager', 'spyder_pythonpath', extra_paths)
     completion_plugin.after_configuration_update([])
-    code_editor.document_did_change()
+    
     qtbot.wait(500)
 
     with qtbot.waitSignal(completion.sig_show_completions,
@@ -1002,7 +1007,7 @@ def spam():
 
     qtbot.keyPress(completion, Qt.Key_Tab)
 
-    assert "spam()" in [x['label'] for x in sig.args[0]]
+    assert "spam()" in [x.label for x in sig.args[0]]
     assert code_editor.toPlainText() == 'import foo\nfoo.spam'
 
     # Reset extra paths
@@ -1055,7 +1060,7 @@ def test_completions_environment(completions_codeeditor, qtbot, tmpdir):
         qtbot.wait(2000)
         qtbot.keyPress(code_editor, Qt.Key_Tab)
 
-    assert "flask" in [x['label'] for x in sig.args[0]]
+    assert "flask" in [x.label for x in sig.args[0]]
     assert code_editor.toPlainText() == 'import flask'
 
     set_executable_helper(completion_plugin)
@@ -1091,7 +1096,7 @@ def test_dot_completions(completions_codeeditor, qtbot):
 
     # Select a random entry in the completion widget
     entry_index = random.randint(0, 30)
-    inserted_entry = completion.completion_list[entry_index]['insertText']
+    inserted_entry = completion.completion_list[entry_index].insert_text
     for _ in range(entry_index):
         qtbot.keyPress(completion, Qt.Key_Down, delay=50)
 
@@ -1133,19 +1138,20 @@ def test_file_completions(filename, mock_completions_codeeditor, qtbot):
     code_editor.moveCursor(QTextCursor.PreviousCharacter)
     qtbot.wait(500)
 
-    mock_response.side_effect = lambda lang, method, params: {'params': [{
-        'label': f'{filename}',
-        'kind': CompletionItemKind.FILE,
-        'sortText': (0, f'a{filename}'),
-        'insertText': f'{filename}',
-        'data': {'doc_uri': path_as_uri(__file__)},
-        'detail': '',
-        'documentation': '',
-        'filterText': f'{filename}',
-        'insertTextFormat': 1,
-        'provider': 'LSP',
-        'resolve': True
-    }]} if method == CompletionRequestTypes.DOCUMENT_COMPLETION else None
+    mock_response.side_effect = lambda method, params: [
+        lsp.CompletionItem(
+            label=f'{filename}',
+            kind=lsp.CompletionItemKind.File,
+            insert_text=f'{filename}',
+            filter_text=f'{filename}',
+            sort_text=f'000_a{filename}',
+            data={
+                'provider': 'LSP',
+                'resolve': True,
+                'doc_uri': path_as_uri(__file__)
+            },
+        )
+    ] if method == lsp.TEXT_DOCUMENT_COMPLETION else None
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000):

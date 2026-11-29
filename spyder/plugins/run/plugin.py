@@ -45,8 +45,13 @@ class Run(SpyderPluginV2):
     """
 
     NAME = "run"
-    REQUIRES = [Plugins.Preferences, Plugins.WorkingDirectory]
-    OPTIONAL = [Plugins.MainMenu, Plugins.Toolbar, Plugins.Shortcuts]
+    REQUIRES = [
+        Plugins.MainMenu,
+        Plugins.Preferences,
+        Plugins.Shortcuts,
+        Plugins.Toolbar,
+        Plugins.WorkingDirectory,
+    ]
     CONTAINER_CLASS = RunContainer
     CONF_SECTION = NAME
     CONF_WIDGET_CLASS = RunConfigPage
@@ -80,6 +85,7 @@ class Run(SpyderPluginV2):
     def on_initialize(self):
         self.pending_toolbar_actions = []
         self.pending_menu_actions = []
+        self.main_menu_ready = False
         self.pending_shortcut_actions = []
         self.all_run_actions = {}
         self.menu_actions = set({})
@@ -120,6 +126,8 @@ class Run(SpyderPluginV2):
                 before_section=RunMenuSections.RunExtras
             )
 
+        self.main_menu_ready = True
+
         while self.pending_menu_actions != []:
             action, menu_id, menu_section, before_section = (
                 self.pending_menu_actions.pop(0))
@@ -138,6 +146,9 @@ class Run(SpyderPluginV2):
     @on_plugin_available(plugin=Plugins.Toolbar)
     def on_toolbar_available(self):
         toolbar = self.get_plugin(Plugins.Toolbar)
+        toolbar.create_application_toolbar(
+            ApplicationToolbars.Run, _("Run toolbar")
+        )
         toolbar.add_item_to_application_toolbar(
             self.get_action(RunActions.Run), ApplicationToolbars.Run
         )
@@ -205,13 +216,17 @@ class Run(SpyderPluginV2):
     def on_toolbar_teardown(self):
         toolbar = self.get_plugin(Plugins.Toolbar)
         toolbar.remove_item_from_application_toolbar(
-            RunActions.Run, ApplicationToolbars.Run)
+            RunActions.Run, ApplicationToolbars.Run
+        )
+
         for key in self.toolbar_actions:
             (_, count, action_id) = self.all_run_actions[key]
             if count > 0:
                 toolbar.remove_item_from_application_toolbar(
                     action_id, ApplicationToolbars.Run
                 )
+
+        toolbar.remove_application_toolbar(ApplicationToolbars.Run)
 
     @on_plugin_teardown(plugin=Plugins.Shortcuts)
     def on_shortcuts_teardown(self):
@@ -294,7 +309,7 @@ class Run(SpyderPluginV2):
         """
         self.get_container().register_run_configuration_metadata(
             provider, metadata)
-        
+
     def get_currently_selected_configuration(self):
         """
         Get currently selected configuration
@@ -457,7 +472,7 @@ class Run(SpyderPluginV2):
              'before_section': ...}
         add_to_menu: bool or dict
             If True, then the action will be added to the Run menu.
-            If a dictionnary, it corresponds to 
+            If a dictionnary, it corresponds to
             {'menu': ..., 'section': ..., 'before_section': ...}
         re_run: bool
             If True, then the button will act as a re-run button instead of
@@ -516,9 +531,9 @@ class Run(SpyderPluginV2):
                 toolbar_id = add_to_toolbar['toolbar']
                 section = add_to_toolbar.get('section')
                 before = add_to_toolbar.get('before')
-                before_section = add_to_menu.get('before_section')
+                before_section = add_to_toolbar.get('before_section')
 
-            toolbar = self.get_plugin(Plugins.Toolbar)
+            toolbar = self.get_plugin(Plugins.Toolbar, error=False)
             if toolbar:
                 toolbar.add_item_to_application_toolbar(
                     action,
@@ -551,7 +566,7 @@ class Run(SpyderPluginV2):
                 before_section = add_to_menu.get('before_section', None)
 
             main_menu = self.get_plugin(Plugins.MainMenu)
-            if main_menu:
+            if self.main_menu_ready and main_menu:
                 main_menu.add_item_to_application_menu(
                     action, menu_id, menu_section,
                     before_section=before_section
@@ -686,7 +701,7 @@ class Run(SpyderPluginV2):
              'before_section': ...}
         add_to_menu: bool or dict
             If True, then the action will be added to the Run menu.
-            If a dictionnary, it corresponds to 
+            If a dictionnary, it corresponds to
             {'menu': ..., 'section': ..., 'before_section': ...}
         shortcut_widget_context: Qt.ShortcutContext
             Qt context for the shorctut set for this button.
@@ -739,9 +754,9 @@ class Run(SpyderPluginV2):
                 toolbar_id = add_to_toolbar['toolbar']
                 section = add_to_toolbar.get('section')
                 before = add_to_toolbar.get('before')
-                before_section = add_to_menu.get('before_section')
+                before_section = add_to_toolbar.get('before_section')
 
-            toolbar = self.get_plugin(Plugins.Toolbar)
+            toolbar = self.get_plugin(Plugins.Toolbar, error=False)
             if toolbar:
                 toolbar.add_item_to_application_toolbar(
                     action,
@@ -774,7 +789,7 @@ class Run(SpyderPluginV2):
                 before_section = add_to_menu.get('before_section', None)
 
             main_menu = self.get_plugin(Plugins.MainMenu)
-            if main_menu:
+            if self.main_menu_ready and main_menu:
                 main_menu.add_item_to_application_menu(
                     action, menu_id, menu_section,
                     before_section=before_section
@@ -885,7 +900,7 @@ class Run(SpyderPluginV2):
     ):
         if register_shortcut:
             action = self.get_action(action_name)
-            shortcuts = self.get_plugin(Plugins.Shortcuts)
+            shortcuts = self.get_plugin(Plugins.Shortcuts, error=False)
             if shortcuts:
                 shortcuts.register_shortcut(action, shortcut_context,
                                             action_name)

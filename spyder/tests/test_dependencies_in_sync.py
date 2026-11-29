@@ -9,11 +9,12 @@ from ast import literal_eval
 import os.path as osp
 
 # Third party imports
-import pytest
+from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 import yaml
 
 # Local imports
-from spyder.dependencies import DESCRIPTIONS, OPTIONAL, PY38
+from spyder.dependencies import DESCRIPTIONS, OPTIONAL
 
 # Constants
 HERE = osp.abspath(osp.dirname(__file__))
@@ -42,15 +43,11 @@ def parse_environment_yaml(fpath):
         elif dep == 'websockify':
             continue
         else:
-            parts = dep.split(' ')
-            if len(parts) > 1:
-                ver = parts[-1]
-                if ver[0] == '=':
-                    ver = '=' + ver
-
-                deps[parts[0]] = ver
+            req = Requirement(dep)
+            if req.specifier:
+                deps[req.name] = str(req.specifier)
             else:
-                deps[parts[0]] = None
+                deps[req.name] = None
 
     return deps
 
@@ -66,10 +63,12 @@ def parse_spyder_dependencies():
 
         ver = dep['required_version']
         if ver:
-            if ';' in ver:
-                ver = ver.replace(';', ',')
-            elif ver[0] == '=':
-                ver = '=' + ver
+            ver = str(SpecifierSet(ver))
+
+        # Transform pypi to conda name
+        # TODO: Remove this when qtconsole is made to depend on PyQt6.
+        if dep['package_name'].lower() == 'qtconsole':
+            dep['package_name'] = 'qtconsole-base'
 
         deps[dep['package_name'].lower()] = ver
 
@@ -96,7 +95,7 @@ def parse_setup_install_requires(fpath):
                 # Add dependency
                 deps_list.append(line.strip().strip(',').strip("'"))
         if (
-            line.strip() in ("'pyqt5': [", "install_requires += [")
+            line.strip() in ("'pyqt6': [", "install_requires += [")
             and not is_dep_line
         ):
             # Depencies begin on next line
@@ -105,21 +104,16 @@ def parse_setup_install_requires(fpath):
     # Process dependencies
     deps = {}
     for dep in deps_list:
-        dep = dep.split(';')[0]
-        name, ver = None, None
-
-        for sep in ['>=', '==', '<=', '<', '>']:
-            if sep in dep:
-                name, ver = dep.split(sep)
-                name = name.split('[')[0]  # Discard e.g. [all]
-                ver = sep + ver  # Include comparator
-                break
+        req = Requirement(dep)
 
         # Transform pypi to conda name
-        if name == 'pyqt5':
-            name = 'pyqt'
+        if req.name == 'qtconsole':
+            req.name = 'qtconsole-base'
 
-        deps[name] = ver
+        if req.specifier:
+            deps[req.name] = str(req.specifier)
+        else:
+            deps[req.name] = None
 
     return deps
 
@@ -147,27 +141,23 @@ def parse_setup_extra_requires(fpath):
     dep_list = dep_dict.get('test')
     dep_list = [item for item in dep_list if item[0] != '#']
     for dep in dep_list:
-        dep = dep.split(';')[0]
-        name, ver = None, None
-
-        for sep in ['>=', '==', '<=', '<', '>']:
-            if sep in dep:
-                idx = dep.index(sep)
-                name = dep[:idx]
-                ver = dep[idx:]
-                break
-
-        if name is not None:
-            name = name.split('[')[0]
-        else:
-            name = dep.split('[')[0]
+        req = Requirement(dep)
 
         # Transform pypi to conda name
-        if name == 'pyqt5':
-            name = 'pyqt'
+        # TODO: Remove this when qtconsole is made to depend on PyQt6.
+        if req.name == 'qtconsole':
+            req.name = 'qtconsole-base'
 
-        deps[name] = ver
-    print(deps)
+        if req.marker:
+            # Skip dependencies with environment markers (e.g.
+            # 'pywin32;platform_system=="Windows"')
+            continue
+
+        if req.specifier:
+            deps[req.name] = str(req.specifier)
+        else:
+            deps[req.name] = None
+
     return deps
 
 
@@ -190,7 +180,6 @@ def test_dependencies_for_binder_in_sync():
     assert spyder_env == full_reqs
 
 
-@pytest.mark.skipif(PY38, reason="Fails in Python 3.8")
 def test_dependencies_for_spyder_dialog_in_sync():
     """
     Spyder dependencies dialog should share deps with main.yml.
@@ -208,7 +197,7 @@ def test_dependencies_for_spyder_dialog_in_sync():
     full_reqs.update(linux_reqs)
 
     # These packages are not declared in our dependencies dialog
-    for dep in ['pyqt', 'pyqtwebengine', 'python.app', 'fzf', 'fcitx-qt5']:
+    for dep in ['pyqt6', 'pyqt6-webengine', 'python.app', 'fzf']:
         full_reqs.pop(dep)
 
     assert spyder_deps == full_reqs
@@ -231,10 +220,8 @@ def test_dependencies_for_spyder_setup_install_requires_in_sync():
     full_reqs.update(linux_reqs)
 
     # We can't declare these as dependencies in setup.py
-    for dep in ['python.app', 'fzf', 'fcitx-qt5']:
+    for dep in ['python.app', 'fzf']:
         full_reqs.pop(dep)
-    # Ignored `pyqt5-sip` constraint on conda
-    spyder_setup.pop('pyqt5-sip')
 
     assert spyder_setup == full_reqs
 

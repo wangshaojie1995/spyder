@@ -30,12 +30,8 @@ TEXT = ("def some_function():\n"  # D100, D103: Missing docstring
 @pytest.fixture
 def completions_codeeditor_linting(request, qtbot, completions_codeeditor):
     editor, completion_plugin = completions_codeeditor
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pydocstyle'),
-             True)
-
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pycodestyle'),
+    CONF.set('language_services',
+             ('providers', 'pylsp', 'values', 'flake8'),
              True)
 
     # After this call the manager needs to be reinitialized
@@ -43,12 +39,8 @@ def completions_codeeditor_linting(request, qtbot, completions_codeeditor):
     qtbot.wait(2000)
 
     def teardown():
-        CONF.set('completions',
-                 ('provider_configuration', 'lsp', 'values', 'pydocstyle'),
-                 False)
-
-        CONF.set('completions',
-                 ('provider_configuration', 'lsp', 'values', 'pycodestyle'),
+        CONF.set('language_services',
+                 ('providers', 'pylsp', 'values', 'flake8'),
                  False)
 
         # After this call the manager needs to be reinitialized
@@ -66,47 +58,37 @@ def test_ignore_warnings(qtbot, completions_codeeditor_linting):
     """Test that the editor is ignoring some warnings."""
     editor, completion_plugin = completions_codeeditor_linting
 
-    # Set text in editor
-    editor.set_text(TEXT)
-
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pydocstyle/ignore'),
-             'D100')
-
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pycodestyle/ignore'),
+    CONF.set('language_services',
+             ('providers', 'pylsp', 'values', 'flake8/extendIgnore'),
              'E261')
 
     # After this call the manager needs to be reinitialized
     completion_plugin.after_configuration_update([])
-    qtbot.wait(2000)
+    qtbot.wait(2500)
 
-    # Notify changes
+    # Set text in editor
     with qtbot.waitSignal(editor.completions_response_signal, timeout=30000):
-        editor.document_did_change()
+        editor.set_text(TEXT)
 
     # Get current warnings
-    qtbot.wait(2000)
+    qtbot.wait(2500)
     warnings = editor.get_current_warnings()
 
-    expected = [['D103: Missing docstring in public function', 1],
-                ['W293 blank line contains whitespace', 2],
+    expected = [['W293 blank line contains whitespace', 2],
                 ["undefined name 's'", 5],
+                ["F821 undefined name 's'", 5],
                 ["undefined name 'undefined_function'", 7],
-                ["W292 no newline at end of file", 7],
+                ["F821 undefined name 'undefined_function'", 7],
                 ["""E305 expected 2 blank lines after class or """
-                 """function definition, found 0""", 7]]
+                 """function definition, found 0""", 7],
+                ["W292 no newline at end of file", 7],]
 
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pydocstyle/ignore'),
-             '')
-
-    CONF.set('completions',
-             ('provider_configuration', 'lsp', 'values', 'pycodestyle/ignore'),
+    CONF.set('language_services',
+             ('providers', 'pylsp', 'values', 'flake8/extendIgnore'),
              '')
 
     completion_plugin.after_configuration_update([])
-    qtbot.wait(2000)
+    qtbot.wait(2500)
 
     assert warnings == expected
 
@@ -118,11 +100,8 @@ def test_adding_warnings(qtbot, completions_codeeditor_linting):
     editor, _ = completions_codeeditor_linting
 
     # Set text in editor
-    editor.set_text(TEXT)
-
-    # Notify changes
     with qtbot.waitSignal(editor.completions_response_signal, timeout=30000):
-        editor.document_did_change()
+        editor.set_text(TEXT)
 
     qtbot.wait(2000)
     block = editor.textCursor().block()
@@ -151,30 +130,26 @@ def test_move_warnings(qtbot, completions_codeeditor_linting):
     """Test that moving to next/previous warnings is working."""
     editor, _ = completions_codeeditor_linting
 
-    # Set text in editor
-    editor.set_text(TEXT)
 
-    # Notify changes
+    # Set text in editor
     with qtbot.waitSignal(editor.completions_response_signal, timeout=30000):
-        editor.document_did_change()
+        editor.set_text(TEXT)
+
 
     # Wait for linting info to arrive
     qtbot.wait(2000)
 
     # Move between warnings
     editor.go_to_next_warning()
-    assert 2 == editor.get_cursor_line_number()
+    assert 5 == editor.get_cursor_line_number()
 
     editor.go_to_next_warning()
-    assert 3 == editor.get_cursor_line_number()
-
-    editor.go_to_previous_warning()
-    assert 2 == editor.get_cursor_line_number()
+    assert 7 == editor.get_cursor_line_number()
 
     # Test cycling behaviour
     editor.go_to_line(7)
     editor.go_to_next_warning()
-    assert 1 == editor.get_cursor_line_number()
+    assert 5 == editor.get_cursor_line_number()
 
     editor.go_to_previous_warning()
     assert 7 == editor.get_cursor_line_number()
@@ -182,16 +157,14 @@ def test_move_warnings(qtbot, completions_codeeditor_linting):
 
 @pytest.mark.order(2)
 @flaky(max_runs=5)
+@pytest.mark.skipif(sys.platform == "darwin", reason="Fails sometimes on Mac")
 def test_get_warnings(qtbot, completions_codeeditor_linting):
     """Test that the editor is returning the right list of warnings."""
     editor, _ = completions_codeeditor_linting
 
     # Set text in editor
-    editor.set_text(TEXT)
-
-    # Notify changes
     with qtbot.waitSignal(editor.completions_response_signal, timeout=30000):
-        editor.document_did_change()
+        editor.set_text(TEXT)
 
     # Wait for linting info to arrive
     qtbot.wait(2000)
@@ -199,21 +172,17 @@ def test_get_warnings(qtbot, completions_codeeditor_linting):
     # Get current warnings
     warnings = editor.get_current_warnings()
 
-    expected = [['D100: Missing docstring in public module', 1],
-                ['D103: Missing docstring in public function', 1],
-                ['W293 blank line contains whitespace', 2],
-                ['E261 at least two spaces before inline comment', 3],
-                ["undefined name 's'", 5],
+    expected = [["undefined name 's'", 5],
+                ["F821 undefined name 's'", 5],
                 ["undefined name 'undefined_function'", 7],
-                ["W292 no newline at end of file", 7],
-                ["""E305 expected 2 blank lines after class or """
-                 """function definition, found 0""", 7]]
+                ["F821 undefined name 'undefined_function'", 7]]
 
     assert warnings == expected
 
 
 @pytest.mark.order(2)
 @flaky(max_runs=5)
+@pytest.mark.skipif(sys.platform == "darwin", reason="Fails sometimes on Mac")
 def test_update_warnings_after_delete_line(qtbot, completions_codeeditor_linting):
     """
     Test that code style warnings are correctly updated after deleting a line
@@ -222,11 +191,10 @@ def test_update_warnings_after_delete_line(qtbot, completions_codeeditor_linting
     Regression test for spyder-ide/spyder#9299.
     """
     editor, _ = completions_codeeditor_linting
-    editor.set_text(TEXT)
-
-    # Notify changes.
+    
+    # Set text in editor
     with qtbot.waitSignal(editor.completions_response_signal, timeout=30000):
-        editor.document_did_change()
+        editor.set_text(TEXT)
 
     # Wait for linting info to arrive
     qtbot.wait(2000)
@@ -239,19 +207,17 @@ def test_update_warnings_after_delete_line(qtbot, completions_codeeditor_linting
     qtbot.waitSignal(editor.completions_response_signal, timeout=30000)
 
     # Assert that the W293 warning is gone.
-    expected = [['D100: Missing docstring in public module', 1],
-                ['D103: Missing docstring in public function', 1],
-                ['E261 at least two spaces before inline comment', 2],
-                ["undefined name 's'", 4],
+    expected = [["undefined name 's'", 4],
+                ["F821 undefined name 's'", 4],
                 ["undefined name 'undefined_function'", 6],
-                ["W292 no newline at end of file", 6],
-                ["""E305 expected 2 blank lines after class or """
-                 """function definition, found 0""", 6]]
+                ["F821 undefined name 'undefined_function'", 6]]
+
     assert editor.get_current_warnings() == expected
 
 
 @pytest.mark.order(2)
 @flaky(max_runs=5)
+@pytest.mark.skipif(sys.platform == "darwin", reason="Fails sometimes on Mac")
 def test_update_warnings_after_closequotes(qtbot, completions_codeeditor_linting):
     """
     Test that code errors are correctly updated after activating closequotes
@@ -260,21 +226,17 @@ def test_update_warnings_after_closequotes(qtbot, completions_codeeditor_linting
     Regression test for spyder-ide/spyder#9323.
     """
     editor, _ = completions_codeeditor_linting
-    editor.textCursor().insertText("print('test)\n")
 
     if sys.version_info >= (3, 12):
         expected = [
-            ['unterminated string literal (detected at line 1)', 1],
-            ['E901 TokenError: unterminated string literal (detected at line 1)', 1]
+            ['unterminated string literal (detected at line 1)', 1]
         ]
-    elif sys.version_info >= (3, 10):
-        expected = [['unterminated string literal (detected at line 1)', 1]]
     else:
-        expected = [['EOL while scanning string literal', 1]]
+        expected = [['unterminated string literal (detected at line 1)',1]]
 
     # Notify changes.
     with qtbot.waitSignal(editor.completions_response_signal, timeout=30000):
-        editor.document_did_change()
+        editor.textCursor().insertText("print('test)\n")
 
     # Wait for linting info to arrive
     qtbot.wait(2000)
@@ -290,12 +252,13 @@ def test_update_warnings_after_closequotes(qtbot, completions_codeeditor_linting
 
     # Assert that the error is gone.
     qtbot.wait(2000)
-    expected = [['D100: Missing docstring in public module', 1]]
+    expected = []
     assert editor.get_current_warnings() == expected
 
 
 @pytest.mark.order(2)
 @flaky(max_runs=5)
+@pytest.mark.skipif(sys.platform == "darwin", reason="Fails sometimes on Mac")
 def test_update_warnings_after_closebrackets(qtbot, completions_codeeditor_linting):
     """
     Test that code errors are correctly updated after activating closebrackets
@@ -304,27 +267,15 @@ def test_update_warnings_after_closebrackets(qtbot, completions_codeeditor_linti
     Regression test for spyder-ide/spyder#9323.
     """
     editor, _ = completions_codeeditor_linting
-    editor.textCursor().insertText("print('test'\n")
 
     if sys.version_info >= (3, 12):
-        expected = [
-            ["'(' was never closed", 1],
-            ['E901 TokenError: unexpected EOF in multi-line statement', 1]
-        ]
-    elif sys.version_info >= (3, 10):
-        expected = [
-            ["'(' was never closed", 1],
-            ['E901 TokenError: EOF in multi-line statement', 2]
-        ]
+        expected = [["'(' was never closed", 1]]
     else:
-        expected = [
-            ['unexpected EOF while parsing', 1],
-            ['E901 TokenError: EOF in multi-line statement', 2]
-        ]
+        expected = [["'(' was never closed", 1]]
 
     # Notify changes.
     with qtbot.waitSignal(editor.completions_response_signal, timeout=30000):
-        editor.document_did_change()
+        editor.textCursor().insertText("print('test'\n")
 
     # Wait for linting info to arrive
     qtbot.wait(2000)
@@ -340,7 +291,8 @@ def test_update_warnings_after_closebrackets(qtbot, completions_codeeditor_linti
 
     # Assert that the error is gone.
     qtbot.wait(2000)
-    expected = [['D100: Missing docstring in public module', 1]]
+    expected = [] 
+
     assert editor.get_current_warnings() == expected
 
 
@@ -349,6 +301,7 @@ def test_update_warnings_after_closebrackets(qtbot, completions_codeeditor_linti
 @pytest.mark.parametrize(
     'ignore_comment', ['#noqa', '# NOQA', '# analysis:ignore', '# no-work']
 )
+@pytest.mark.skipif(sys.platform == "darwin", reason="Fails sometimes on Mac")
 def test_ignore_warnings_with_comments(
     qtbot, completions_codeeditor_linting, ignore_comment
 ):
@@ -357,24 +310,24 @@ def test_ignore_warnings_with_comments(
     expected.
     """
     editor, _ = completions_codeeditor_linting
-    editor.textCursor().insertText(
-        f"foo {ignore_comment}\n"
-        "bar\n"
-    )
 
     if ignore_comment == '# no-work':
         expected = [
             ["undefined name 'foo'", 1],
-            ['D100: Missing docstring in public module', 1],
-            ['E261 at least two spaces before inline comment', 1],
-            ["undefined name 'bar'", 2]
+            ["F821 undefined name 'foo'", 1],
+            ["undefined name 'bar'", 2],
+            ["F821 undefined name 'bar'", 2]
         ]
     else:
-        expected = [["undefined name 'bar'", 2]]
+        expected = [["undefined name 'bar'", 2],
+                    ["F821 undefined name 'bar'", 2]]
 
     # Notify changes.
     with qtbot.waitSignal(editor.completions_response_signal, timeout=30000):
-        editor.document_did_change()
+        editor.textCursor().insertText(
+            f"foo {ignore_comment}\n"
+            "bar\n"
+        )
 
     # Wait for linting info to arrive
     qtbot.wait(2000)

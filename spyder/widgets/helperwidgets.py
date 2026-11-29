@@ -11,11 +11,10 @@ Helper widgets.
 # Standard imports
 from __future__ import annotations
 import re
-import textwrap
-from typing import Callable
+import math
+from typing import Callable, Dict
 
 # Third party imports
-import qtawesome as qta
 import qstylizer.style
 from qtpy import PYQT5
 from qtpy.QtCore import (
@@ -55,15 +54,13 @@ from qtpy.QtWidgets import (
     QWidget,
     QHBoxLayout,
     QLabel,
-    QFrame,
     QItemDelegate,
 )
 
 # Local imports
-from spyder.api.fonts import SpyderFontType, SpyderFontsMixin
-from spyder.api.widgets.mixins import SvgToScaledPixmap
+from spyder.api.translations import _
 from spyder.api.widgets.comboboxes import SpyderComboBox
-from spyder.config.base import _
+from spyder.api.widgets.mixins import SpyderWidgetMixin
 from spyder.utils.icon_manager import ima
 from spyder.utils.stringmatching import get_search_regex
 from spyder.utils.palette import SpyderPalette
@@ -81,7 +78,7 @@ class MessageCheckBox(QMessageBox):
     under the message and on top of the buttons.
     """
     def __init__(self, *args, **kwargs):
-        super(MessageCheckBox, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         self.setWindowModality(Qt.NonModal)
         self._checkbox = QCheckBox(self)
@@ -129,7 +126,7 @@ class HTMLDelegate(QStyledItemDelegate):
     """
 
     def __init__(self, parent, margin=0, wrap_text=False, align_vcenter=False):
-        super(HTMLDelegate, self).__init__(parent)
+        super().__init__(parent)
         self._margin = margin
         self._wrap_text = wrap_text
         self._hovered_row = -1
@@ -200,7 +197,9 @@ class HTMLDelegate(QStyledItemDelegate):
         # Center text vertically if requested.
         # Take from https://stackoverflow.com/a/32911270/438386
         if self._align_vcenter:
-            doc.setTextWidth(option.rect.width())
+            # The +1 below is required to avoid this operation to wrap the text
+            # for some fonts.
+            doc.setTextWidth(option.rect.width() + 1)
             offset_y = (option.rect.height() - doc.size().height()) / 2
             painter.translate(options.rect.x(), options.rect.y() + offset_y)
             doc.drawContents(painter)
@@ -434,9 +433,16 @@ class FinderLineEdit(ClearLineEdit):
     sig_hide_requested = Signal()
     sig_find_requested = Signal()
 
-    def __init__(self, parent, regex_base=None, key_filter_dict=None):
+    def __init__(
+        self,
+        parent: QWidget,
+        regex_base: str | None = None,
+        key_filter_dict: Dict[Qt.Key, Callable] | None = None,
+        set_min_width: bool = True,
+    ):
         super().__init__(parent)
         self.key_filter_dict = key_filter_dict
+        self._set_min_width = set_min_width
 
         self._combobox = SpyderComboBox(self)
         self._is_shown = False
@@ -465,7 +471,8 @@ class FinderLineEdit(ClearLineEdit):
             self._combobox.hide()
 
             # Only set a min width so it grows with the parent's width.
-            self.setMinimumWidth(AppStyle.FindMinWidth)
+            if self._set_min_width:
+                self.setMinimumWidth(AppStyle.FindMinWidth)
 
             # Set a fixed height so that it looks the same as our comboboxes.
             self.setMinimumHeight(height)
@@ -480,40 +487,57 @@ class FinderWidget(QWidget):
 
     sig_find_text = Signal(str)
     sig_hide_finder_requested = Signal()
+    sig_text_cleared = Signal()
 
-    def __init__(self, parent, regex_base=None, key_filter_dict=None,
-                 find_on_change=False):
+    def __init__(
+        self,
+        parent: QWidget,
+        regex_base: str | None = None,
+        key_filter_dict: Dict[Qt.Key, Callable] | None = None,
+        find_on_change: bool = False,
+        show_close_button: bool = True,
+        set_min_width: bool = True,
+    ):
         super().__init__(parent)
 
         # Parent is assumed to be a spyder widget
         self.text_finder = FinderLineEdit(
             self,
             regex_base=regex_base,
-            key_filter_dict=key_filter_dict
+            key_filter_dict=key_filter_dict,
+            set_min_width=set_min_width,
         )
         self.text_finder.sig_find_requested.connect(self.do_find)
         if find_on_change:
             self.text_finder.textChanged.connect(self.do_find)
+            self.text_finder.setPlaceholderText(_("Type to search"))
+        else:
+            self.text_finder.setPlaceholderText(
+                _("Type and press Enter to search")
+            )
         self.text_finder.sig_hide_requested.connect(
-            self.sig_hide_finder_requested)
+            self.sig_hide_finder_requested
+        )
+        self.text_finder.clear_action.triggered.connect(self.sig_text_cleared)
 
-        self.finder_close_button = QToolButton(self)
-        self.finder_close_button.setIcon(ima.icon('DialogCloseButton'))
-        self.finder_close_button.clicked.connect(
-            self.sig_hide_finder_requested)
+        if show_close_button:
+            finder_close_button = QToolButton(self)
+            finder_close_button.setIcon(ima.icon('DialogCloseButton'))
+            finder_close_button.clicked.connect(self.sig_hide_finder_requested)
 
         finder_layout = QHBoxLayout()
-        finder_layout.addWidget(self.finder_close_button)
+        if show_close_button:
+            finder_layout.addWidget(finder_close_button)
         finder_layout.addWidget(self.text_finder)
-        finder_layout.addStretch()
+        if set_min_width:
+            finder_layout.addStretch()
         finder_layout.setContentsMargins(
-            2 * AppStyle.MarginSize,
+            2 * AppStyle.MarginSize if show_close_button else 0,
             AppStyle.MarginSize,
-            2 * AppStyle.MarginSize,
+            0,
             0
         )
         self.setLayout(finder_layout)
-        self.setVisible(False)
 
     def do_find(self):
         """Send text."""
@@ -527,208 +551,47 @@ class FinderWidget(QWidget):
         self.setVisible(visible)
         if visible:
             self.text_finder.setFocus()
-            self.do_find()
+            if self.text_finder.text():
+                self.do_find()
         else:
             self.sig_find_text.emit("")
 
+    def text(self):
+        """Get current text."""
+        return self.text_finder.text()
+
 
 class CustomSortFilterProxy(QSortFilterProxyModel):
-    """Custom column filter based on regex."""
+    """Custom row filter based on regex."""
+
+    FUZZY = True
 
     def __init__(self, parent=None):
-        super(CustomSortFilterProxy, self).__init__(parent)
+        super().__init__(parent)
         self._parent = parent
         self.pattern = re.compile(r'')
 
     def set_filter(self, text):
         """Set regular expression for filter."""
-        self.pattern = get_search_regex(text)
+        if self.FUZZY:
+            self.pattern = get_search_regex(text, ignore_case=True)
+        else:
+            self.pattern = re.compile(f".*{text}.*", re.IGNORECASE)
+
         if self.pattern and text:
             self._parent.setSortingEnabled(False)
         else:
             self._parent.setSortingEnabled(True)
+
         self.invalidateFilter()
 
     def filterAcceptsRow(self, row_num, parent):
-        """Qt override.
-
-        Reimplemented from base class to allow the use of custom filtering.
         """
-        model = self.sourceModel()
-        name = model.row(row_num).name
-        r = re.search(self.pattern, name)
+        Qt override.
 
-        if r is None:
-            return False
-        else:
-            return True
-
-
-class PaneEmptyWidget(QFrame, SvgToScaledPixmap, SpyderFontsMixin):
-    """Widget to show a pane/plugin functionality description."""
-
-    def __init__(
-        self,
-        parent,
-        icon_filename,
-        text=None,
-        description=None,
-        top_stretch: int = 1,
-        middle_stretch: int = 1,
-        bottom_stretch: int = 0,
-        spinner: bool = False,
-    ):
-        super().__init__(parent)
-
-        # Attributes
-        self._is_shown = False
-        self._spin = None
-
-        interface_font_size = self.get_font(
-            SpyderFontType.Interface).pointSize()
-
-        # Image (icon)
-        image_label = QLabel(self)
-        image_label.setPixmap(
-            self.svg_to_scaled_pixmap(icon_filename, rescale=0.8)
-        )
-        image_label.setAlignment(Qt.AlignCenter)
-        image_label_qss = qstylizer.style.StyleSheet()
-        image_label_qss.QLabel.setValues(border="0px")
-        image_label.setStyleSheet(image_label_qss.toString())
-
-        # Main text
-        if text is not None:
-            text_label = QLabel(text, parent=self)
-            text_label.setAlignment(Qt.AlignCenter)
-            text_label.setWordWrap(True)
-            text_label_qss = qstylizer.style.StyleSheet()
-            text_label_qss.QLabel.setValues(
-                fontSize=f"{interface_font_size + 5}pt", border="0px"
-            )
-            text_label.setStyleSheet(text_label_qss.toString())
-
-        # Description text
-        if description is not None:
-            description_label = QLabel(description, parent=self)
-            description_label.setAlignment(Qt.AlignCenter)
-            description_label.setWordWrap(True)
-            description_label_qss = qstylizer.style.StyleSheet()
-            description_label_qss.QLabel.setValues(
-                fontSize=f"{interface_font_size}pt",
-                backgroundColor=SpyderPalette.COLOR_OCCURRENCE_3,
-                border="0px",
-                padding="20px",
-            )
-            description_label.setStyleSheet(description_label_qss.toString())
-
-        # Setup layout
-        pane_empty_layout = QVBoxLayout()
-
-        # Add the top stretch
-        pane_empty_layout.addStretch(top_stretch)
-
-        # add the image_lebel (icon)
-        pane_empty_layout.addWidget(image_label)
-
-        # Display spinner if requested
-        if spinner:
-            spin_widget = qta.IconWidget()
-            self._spin = qta.Spin(spin_widget, interval=3, autostart=False)
-            spin_icon = qta.icon(
-                "mdi.loading",
-                color=ima.MAIN_FG_COLOR,
-                animation=self._spin
-            )
-
-            spin_widget.setIconSize(QSize(32, 32))
-            spin_widget.setIcon(spin_icon)
-            spin_widget.setStyleSheet(image_label_qss.toString())
-            spin_widget.setAlignment(Qt.AlignCenter)
-
-            pane_empty_layout.addWidget(spin_widget)
-            pane_empty_layout.addItem(QSpacerItem(20, 20))
-
-        # If text, display text and stretch
-        if text is not None:
-            pane_empty_layout.addWidget(text_label)
-            pane_empty_layout.addStretch(middle_stretch)
-
-        # If description, display description
-        if description is not None:
-            pane_empty_layout.addWidget(description_label)
-
-        pane_empty_layout.addStretch(bottom_stretch)
-        pane_empty_layout.setContentsMargins(20, 0, 20, 20)
-        self.setLayout(pane_empty_layout)
-
-        # Setup border style
-        self.setFocusPolicy(Qt.StrongFocus)
-        self._apply_stylesheet(False)
-
-    # ---- Public methods
-    # -------------------------------------------------------------------------
-    def setup(self, *args, **kwargs):
+        You need to reimplement this to allow the use of custom filtering.
         """
-        This method is needed when using this widget to show a "no connected
-        console" message in plugins that inherit from ShellConnectMainWidget.
-        """
-        pass
-
-    # ---- Qt methods
-    # -------------------------------------------------------------------------
-    def showEvent(self, event):
-        """Adjustments when the widget is shown."""
-        if not self._is_shown:
-            self._start_spinner()
-            self._is_shown = True
-
-        super().showEvent(event)
-
-    def hideEvent(self, event):
-        """Adjustments when the widget is hidden."""
-        self._stop_spinner()
-        self._is_shown = False
-        super().hideEvent(event)
-
-    def focusInEvent(self, event):
-        self._apply_stylesheet(True)
-        super().focusOutEvent(event)
-
-    def focusOutEvent(self, event):
-        self._apply_stylesheet(False)
-        super().focusOutEvent(event)
-
-    # ---- Private methods
-    # -------------------------------------------------------------------------
-    def _apply_stylesheet(self, focus):
-        if focus:
-            border_color = SpyderPalette.COLOR_ACCENT_3
-        else:
-            border_color = SpyderPalette.COLOR_BACKGROUND_4
-
-        qss = qstylizer.style.StyleSheet()
-        qss.QFrame.setValues(
-            border=f'1px solid {border_color}',
-            margin='0px',
-            padding='0px',
-            borderRadius=SpyderPalette.SIZE_BORDER_RADIUS
-        )
-
-        self.setStyleSheet(qss.toString())
-
-    def _start_spinner(self):
-        """
-        Start spinner when requested, in case the widget has one (it's stopped
-        by default).
-        """
-        if self._spin is not None:
-            self._spin.start()
-
-    def _stop_spinner(self):
-        """Stop spinner when requested, in case the widget has one."""
-        if self._spin is not None:
-            self._spin.stop()
+        raise NotImplementedError
 
 
 class HoverRowsTableView(QTableView):
@@ -828,9 +691,7 @@ class TipWidget(QLabel):
     ):
         super().__init__()
 
-        if wrap_text:
-            tip_text = '\n'.join(textwrap.wrap(tip_text, 50))
-        self.tip_text = tip_text
+        self.tip_text = self._format_tooltip(tip_text)
 
         size = size if size is not None else AppStyle.ConfigPageIconSize
         self.icon = icon.pixmap(QSize(size, size))
@@ -874,6 +735,25 @@ class TipWidget(QLabel):
     def mouseReleaseEvent(self, event):
         """Show tooltip when the widget is clicked."""
         self.show_tip()
+
+    def _format_tooltip(self, tip_text, max_width=300):
+        """Wrap tooltip in HTML table and set width."""
+        text = tip_text.replace("\n", "<br>")
+
+        doc = QTextDocument()
+        doc.setDefaultFont(QToolTip.font())
+        doc.setDocumentMargin(1)
+        doc.setTextWidth(max_width)
+        doc.setHtml(text)
+        width = math.ceil(doc.idealWidth())
+
+        html_tooltip = (
+            '<table cellspacing="0" cellpadding="0" '
+            'style="margin:0;padding:0">'
+            '<tr><td width="{}">{}</td></tr></table>'
+        )
+
+        return html_tooltip.format(width, text)
 
 
 class ValidationLineEdit(QLineEdit):
@@ -924,6 +804,204 @@ class ValidationLineEdit(QLineEdit):
         if not self._validate_callback(text):
             self.error_action.setVisible(True)
             self.error_action.setToolTip(self._validate_reason)
+
+
+class MessageLabel(QLabel):
+    """Label to report a message to users."""
+
+    def __init__(self, parent):
+        super().__init__("", parent)
+
+        # Set main attributes
+        self.setWordWrap(True)
+        self.setVisible(False)
+
+        # Set style
+        css = qstylizer.style.StyleSheet()
+        css.QLabel.setValues(
+            backgroundColor=SpyderPalette.COLOR_BACKGROUND_2,
+            # Top margin is set by the layout
+            marginTop="0px",
+            marginRight=f"{9 * AppStyle.MarginSize}px",
+            # We don't need bottom margin because there are no other elements
+            # below this one.
+            marginBottom="0px",
+            # The extra 5px are necessary because we need to add them to all
+            # lineedits in this dialog to align them to the labels on top of
+            # them (see SpyderConfigPage.create_lineedit).
+            marginLeft=f"{9 * AppStyle.MarginSize + 5}px",
+            padding=f"{3 * AppStyle.MarginSize}px {6 * AppStyle.MarginSize}px",
+            borderRadius=SpyderPalette.SIZE_BORDER_RADIUS,
+        )
+
+        self.setStyleSheet(css.toString())
+
+    def set_text(self, text: str):
+        n_reasons = 1
+        if "<br>" in text or "\n" in text:
+            # There are two or more reasons in the text.
+            n_reasons = 2
+
+        self.setAlignment(Qt.AlignCenter if n_reasons == 1 else Qt.AlignLeft)
+        self.setText(text)
+
+
+class InfoMessage(SpyderWidgetMixin, QWidget):
+    """Widget to show an informative message in a widget."""
+
+    def __init__(self, parent: QWidget, set_min_width: bool = False):
+        QWidget.__init__(self, parent)
+        SpyderWidgetMixin.__init__(self, class_parent=parent)
+
+        # Attributes
+        self._text_to_option: dict[str, str] = {}
+
+        # Widgets
+        self._label = QLabel(self)
+
+        self._close_button = QToolButton(self)
+        self._close_button.setIcon(ima.icon("DialogCloseButton"))
+        self._close_button.clicked.connect(self.hide)
+
+        self._close_button_container = QWidget(self)
+
+        # Layout
+        container_layout = QHBoxLayout()
+        container_layout.setContentsMargins(0, 0, AppStyle.MarginSize, 0)
+        container_layout.addWidget(self._close_button)
+        self._close_button_container.setLayout(container_layout)
+
+        layout = QHBoxLayout()
+        layout.setSpacing(0)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        layout.addStretch()
+        layout.addWidget(self._label)
+        layout.addWidget(self._close_button_container)
+        layout.addStretch()
+
+        if set_min_width:
+            layout.addStretch()
+
+        self.setLayout(layout)
+
+        # Style
+        self._set_stylesheet()
+
+    def hide(self):
+        """Hide widget."""
+        option = self._text_to_option[self.text()]
+
+        if option is not None:
+            answer = QMessageBox.question(
+                self,
+                _("Hide message"),
+                _("Do you want to hide this message in the future?"),
+                QMessageBox.Yes | QMessageBox.No
+            )
+
+            if answer == QMessageBox.Yes:
+                self.set_conf(option, False, section=self.CONF_SECTION)
+
+        self.setVisible(False)
+
+    def text(self):
+        """Get current text."""
+        return self._label.text()
+
+    def set_text(self, text: str, option: str | None):
+        """Set label text and config option to not show the message anymore."""
+        if text not in self._text_to_option:
+            self._text_to_option[text] = option
+
+        self._label.setText(text)
+
+        if option is not None:
+            visible = self.get_conf(
+                option, section=self.CONF_SECTION, default=True
+            )
+        else:
+            visible = True
+
+        self.set_width()
+        self.setVisible(visible)
+
+    def set_width(self):
+        """Set width and word wrap for the label that holds the message."""
+        if not self.text():
+            return
+
+        # Text width
+        metrics = QFontMetrics(self.font())
+        text_width = (
+            metrics.width(self.text())
+            + self.font().pointSize()
+        )
+
+        # Max width for the label that holds the message
+        max_label_width = (
+            # Max width for the widget. We use the parent width instead of the
+            # widget one because we expect the parent to always be visible, and
+            # in that case Qt always computes the width correctly.
+            self.parent().width()
+            # Left/right margins for the widget
+            - 2 * (8 * AppStyle.MarginSize)
+            # Button container width
+            - self._close_button_container.width()
+        )
+
+        # Enable/disable word wrap according to the text width
+        if text_width > max_label_width:
+            self._label.setMinimumWidth(max_label_width)
+            self._label.setWordWrap(True)
+        else:
+            self._label.setMinimumWidth(10)
+            self._label.setWordWrap(False)
+
+    def _set_stylesheet(self):
+        base_css = qstylizer.style.StyleSheet()
+        base_css.setValues(
+            backgroundColor=SpyderPalette.COLOR_BACKGROUND_3,
+            padding=f"{2 * AppStyle.MarginSize}px",
+            marginTop=f"{2 * AppStyle.MarginSize}px",
+            marginBottom=f"{2 * AppStyle.MarginSize}px",
+        )
+
+        label_css = base_css.copy()
+        label_css.setValues(
+            borderTopLeftRadius=SpyderPalette.SIZE_BORDER_RADIUS,
+            borderBottomLeftRadius=SpyderPalette.SIZE_BORDER_RADIUS,
+            borderTopRightRadius="0px",
+            borderBottomRightRadius="0px",
+        )
+
+        self._label.setStyleSheet(label_css.toString())
+
+        container_css = base_css.copy()
+        container_css.setValues(
+            borderTopLeftRadius="0px",
+            borderBottomLeftRadius="0px",
+            borderTopRightRadius=SpyderPalette.SIZE_BORDER_RADIUS,
+            borderBottomRightRadius=SpyderPalette.SIZE_BORDER_RADIUS,
+        )
+
+        self._close_button_container.setStyleSheet(container_css.toString())
+
+        button_css = qstylizer.style.StyleSheet()
+        button_css.setValues(
+            borderRadius=SpyderPalette.SIZE_BORDER_RADIUS,
+            padding="1px",
+            margin="0px"
+        )
+
+        button_css['QToolButton:hover'].setValues(
+            backgroundColor=SpyderPalette.COLOR_BACKGROUND_4
+        )
+        button_css['QToolButton:pressed'].setValues(
+            backgroundColor=SpyderPalette.COLOR_BACKGROUND_5
+        )
+
+        self._close_button.setStyleSheet(button_css.toString())
 
 
 def test_msgcheckbox():
